@@ -1,0 +1,9 @@
+{
+  "name": "wavemux-sample-plugin",
+  "version": "1.0.0",
+  "description": "A sample plugin demonstrating the WaveMux Plugin API capabilities",
+  "type": "module",
+  "main": "index.ts",
+  "author": "Ranvir Pardeshi (https://ranvirpardeshi.vercel.app)",
+  "license": "GPL-3.0-or-later"
+}

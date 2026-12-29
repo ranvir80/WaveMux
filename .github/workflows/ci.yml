@@ -19,3 +19,13 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm test
+
+  verify-bun:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun test src/server/bunServer.test.ts src/server/bunResponse.test.ts

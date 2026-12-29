@@ -361,6 +361,21 @@ async function requestHandler(
   }
 
   const isMetricsEndpoint = parsedUrl.pathname === `/${PATH_VERSION}/metrics`
+  if (
+    parsedUrl.pathname === '/health' &&
+    (req.method === 'GET' || req.method === 'HEAD')
+  ) {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      req.method === 'HEAD'
+        ? undefined
+        : JSON.stringify({
+            status: 'ok',
+            uptime: Math.floor(process.uptime())
+          })
+    )
+    return
+  }
   const isProfilerEndpoint =
     parsedUrl.pathname === `/${PATH_VERSION}/profiler` ||
     parsedUrl.pathname === `/${PATH_VERSION}/profiler/ui` ||

@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer'
-import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type http from 'node:http'
 import type { Socket as NetSocket } from 'node:net'
@@ -13,6 +12,7 @@ import {
   decodeTrack,
   logger,
   parseClient,
+  timingSafeEqualString,
   verifySnowflakeID
 } from '../utils.ts'
 import WebSocketServer, {
@@ -131,9 +131,10 @@ function _isAuthorized(
   expected: string
 ): boolean {
   if (!provided || expected.length === 0) return false
-  const a = Buffer.from(provided)
-  const b = Buffer.from(expected)
-  return a.length === b.length && crypto.timingSafeEqual(a, b)
+  return (
+    timingSafeEqualString(provided, expected) ||
+    timingSafeEqualString(provided, `Bearer ${expected}`)
+  )
 }
 
 function _rejectUpgrade(
@@ -183,7 +184,13 @@ function handleHttpUpgrade(
   const isInternal = isLoopbackRequest(peerAddress, request.headers)
   const clientAddress = `${isInternal ? '[Internal]' : '[External]'} (${remoteAddress}${remotePort ? `:${remotePort}` : ''})`
 
-  const url = new URL(request.url || '/', 'http://localhost')
+  let url: URL
+  try {
+    url = new URL(request.url || '/', 'http://localhost')
+  } catch {
+    _rejectUpgrade(socket, 400, 'Bad Request', 'Malformed WebSocket URL.')
+    return
+  }
   const pathname = url.pathname
 
   const admissionContext = admission.resolveContext(request, url)
@@ -277,10 +284,18 @@ function _handleProfilerUpgrade(
   logger(
     'info',
     'ProfilerSocket',
-    `Profiler socket connected from ${clientAddress} | URL: ${request.url}`
+    `Profiler socket connected from ${clientAddress} | Path: ${url.pathname}`
   )
 
-  if (!context.socket) return
+  if (!context.socket) {
+    _rejectUpgrade(
+      socket,
+      503,
+      'Service Unavailable',
+      'WebSocket server unavailable.'
+    )
+    return
+  }
   _acceptUpgrade(context.socket, request, socket, head, (ws) => {
     context.socket?.emit(
       '/v4/profiler/socket',
@@ -380,7 +395,15 @@ function _handleGatewayUpgrade(
     routeId = liveMatch[1] ?? null
   }
 
-  if (!context.socket) return
+  if (!context.socket) {
+    _rejectUpgrade(
+      socket,
+      503,
+      'Service Unavailable',
+      'WebSocket server unavailable.'
+    )
+    return
+  }
   _acceptUpgrade(context.socket, request, socket, head, (ws) => {
     context.socket?.emit(eventName, ws, request, clientInfo, sessionId, routeId)
   })

@@ -18,6 +18,7 @@ import type {
 } from '../typings/playback/player.types.ts'
 import type { EncodedTrackPayload } from '../typings/utils.types.ts'
 import { decodeTrack, logger, sendErrorResponse } from '../utils.ts'
+import { isValidVoiceEndpoint } from '../voice/types.ts'
 
 /**
  * Track payload accepted by the player update route.
@@ -706,7 +707,11 @@ function getVoicePayload(
     return null
   }
 
-  if (typeof endpoint !== 'string' || endpoint.length === 0) {
+  if (
+    typeof endpoint !== 'string' ||
+    endpoint.length === 0 ||
+    !isValidVoiceEndpoint(endpoint)
+  ) {
     return null
   }
 
@@ -1300,9 +1305,11 @@ async function applyPlayerPatch(
   }
 
   if (payload.encodedTrack) {
-    throw new Error(
+    const err = new Error(
       'The `encodedTrack` field is deprecated. Use `track.encoded` instead.'
-    )
+    ) as Error & { statusCode?: number }
+    err.statusCode = 400
+    throw err
   }
 
   const trackToPlay = await resolvePlayPayload(runtime, payload.track)
@@ -1348,7 +1355,7 @@ async function applyPlayerPatch(
     await session.players.seek(guildId, payload.position)
   }
 
-  if (payload.endTime !== undefined) {
+  if (payload.endTime !== undefined && !trackToPlay) {
     const playerState = await session.players.toJSON(guildId, true)
     await session.players.seek(
       guildId,
@@ -1534,6 +1541,22 @@ async function handler(
   } catch (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Unhandled player error'
+    const statusCode =
+      error instanceof Error
+        ? (error as Error & { statusCode?: number }).statusCode
+        : undefined
+
+    if (statusCode === 400) {
+      sendErrorResponse(
+        req,
+        res,
+        400,
+        'Bad Request',
+        errorMessage,
+        parsedUrl.pathname
+      )
+      return
+    }
 
     if (
       errorMessage.toLowerCase().includes('player not found') ||

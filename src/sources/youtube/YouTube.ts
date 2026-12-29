@@ -3583,7 +3583,7 @@ export default class YouTubeSource implements SourceVariantHandler {
     } catch (error) {
       if (!signal?.aborted) {
         logger(
-          'debug',
+          'warn',
           'YouTube',
           `YouTube cached playback failed for "${track.title}": ${error instanceof Error ? error.message : String(error)}`
         )

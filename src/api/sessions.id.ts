@@ -107,7 +107,13 @@ function getSessionPatchPayload(
   }
 
   if (payload.timeout !== undefined) {
-    if (!Number.isFinite(payload.timeout) || payload.timeout < 0) {
+    // Node's 32-bit setTimeout overflows above 2,147,483,647ms (~24.85 days).
+    if (
+      typeof payload.timeout !== 'number' ||
+      !Number.isFinite(payload.timeout) ||
+      payload.timeout < 0 ||
+      payload.timeout > 2_147_483
+    ) {
       return null
     }
   }

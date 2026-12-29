@@ -10,13 +10,12 @@
 !src/**
 !.dockerignore
 !.gitignore
-!constants.js
 !Dockerfile
 !LICENSE
 !package.json
 !package-lock.json
 !README.md
-!config.default.ts 
+!config.default.ts
 !manifest.json
 !biome.json
 !.husky

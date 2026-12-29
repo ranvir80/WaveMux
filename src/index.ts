@@ -222,10 +222,19 @@ class NodelinkServer extends EventEmitter {
     this.admissionManager.destroy()
     this.sourceHealthManager.destroy()
 
+    for (const session of [
+      ...this.sessions.activeSessions.values(),
+      ...this.sessions.resumableSessions.values()
+    ]) {
+      await this.sessions.destroy(session).catch(() => {})
+    }
+    this.sessions.clearSessions()
+
     await this._cleanupWebSocketServer()
 
     const httpServer = this.server as http.Server | undefined
     if (httpServer?.listening) {
+      httpServer.closeAllConnections?.()
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
       logger('info', 'Server', 'HTTP server closed.')
     }
@@ -529,7 +538,7 @@ async function startNodeLink({
     return
   }
 
-  if (clusterEnabled && config.sources?.youtube?.getOAuthToken) {
+  if (config.sources?.youtube?.getOAuthToken) {
     await handleYouTubeOAuthCLI(config, getCredentialManagerClass)
   }
 

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { PATH_VERSION } from '../constants.ts'
 import type {
   ApiHeaders,
@@ -55,6 +55,55 @@ const pushTrace = (
   }
 }
 
+const SENSITIVE_HEADER_KEYS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+  'x-wavemux-code',
+  'x-worker-code',
+  'host'
+])
+
+const SENSITIVE_BODY_KEYS = new Set([
+  'token',
+  'password',
+  'secret',
+  'code',
+  'accesstoken',
+  'refreshtoken'
+])
+
+const redactHeaders = (
+  headers: Record<string, unknown>
+): Record<string, unknown> => {
+  const safe: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    safe[key] = SENSITIVE_HEADER_KEYS.has(key.toLowerCase())
+      ? '[REDACTED]'
+      : value
+  }
+  return safe
+}
+
+const redactBodyValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(redactBodyValue)
+  if (!value || typeof value !== 'object') return value
+  const safe: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    safe[key] = SENSITIVE_BODY_KEYS.has(key.toLowerCase())
+      ? '[REDACTED]'
+      : redactBodyValue(entry)
+  }
+  return safe
+}
+
+const OPTIONAL_TRAILING_SEGMENT_ROUTES = new Set([
+  'sessions.id.players',
+  'sessions.id.groups',
+  'sessions.id.players.id.sponsorblock'
+])
+
 const getHeaderValue = (
   value: string | string[] | undefined
 ): string | undefined => (Array.isArray(value) ? value[0] : value)
@@ -103,7 +152,7 @@ async function loadRoutes(): Promise<ApiRouteCollection> {
         (file.endsWith('.js') || file.endsWith('.ts'))
       ) {
         const filePath = join(__dirname, file)
-        const fileUrl = new URL(`file://${filePath.replace(/\\/g, '/')}`)
+        const fileUrl = pathToFileURL(filePath)
         const routeModule = (await import(fileUrl.href)) as RouteModuleImport
         const module = resolveRouteModule(routeModule)
         const routeName = file.replace(/\.(js|ts)$/, '').toLowerCase()
@@ -116,9 +165,10 @@ async function loadRoutes(): Promise<ApiRouteCollection> {
           const basePattern = parts
             .map((part) => (part === 'id' ? '(?:id|[A-Za-z0-9_-]+)' : part))
             .join('/')
-          pathname = new RegExp(
-            `^/${PATH_VERSION}/${basePattern}(?:/[A-Za-z0-9_-]+)?/?$`
-          )
+          const suffix = OPTIONAL_TRAILING_SEGMENT_ROUTES.has(routeName)
+            ? '(?:/[A-Za-z0-9_-]+)?/?$'
+            : '/?$'
+          pathname = new RegExp(`^/${PATH_VERSION}/${basePattern}${suffix}`)
         } else {
           pathname = `/${PATH_VERSION}/${routeName}`
         }
@@ -139,7 +189,13 @@ async function loadRoutes(): Promise<ApiRouteCollection> {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    logger(
+      'error',
+      'API',
+      `Failed to load API routes: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
 
   dynamicRoutes.sort((a, b) => b[0].source.length - a[0].source.length)
 
@@ -180,7 +236,12 @@ async function requestHandler(
     'Authorization, Content-Type, Accept, Origin, User-Agent, Client-Name, User-Id, Session-Id, X-Requested-With, Access-Control-Request-Method, Access-Control-Request-Headers'
 
   const originalWriteHead = res.writeHead
-  res.writeHead = (status, headers) => {
+  type WriteHeadHeaders = Record<string, string | number | string[]>
+  res.writeHead = (
+    status: number,
+    statusMessageOrHeaders?: string | WriteHeadHeaders,
+    maybeHeaders?: WriteHeadHeaders
+  ) => {
     if (corsEnabled) {
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader(
@@ -193,7 +254,16 @@ async function requestHandler(
     res.setHeader('WaveMux-Api-Version', '4')
     res.setHeader('IamWaveMux', 'true')
 
-    return originalWriteHead.call(res, status, headers)
+    if (typeof statusMessageOrHeaders === 'string') {
+      return (
+        originalWriteHead as unknown as (
+          s: number,
+          m: string,
+          h?: WriteHeadHeaders
+        ) => void
+      ).call(res, status, statusMessageOrHeaders, maybeHeaders)
+    }
+    return originalWriteHead.call(res, status, statusMessageOrHeaders)
   }
 
   if (corsEnabled) {
@@ -219,7 +289,20 @@ async function requestHandler(
     authorization?: string | string[]
   }
   const hostHeader = getHeaderValue(headerAccess.host)
-  const parsedUrl = new URL(requestUrl, `http://${hostHeader ?? 'localhost'}`)
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(requestUrl, `http://${hostHeader ?? 'localhost'}`)
+  } catch {
+    sendErrorResponse(
+      req,
+      res,
+      400,
+      'Bad Request',
+      'Malformed request URL',
+      '/'
+    )
+    return
+  }
 
   const middlewares = nodelink.extensions?.middlewares
   if (middlewares && Array.isArray(middlewares)) {
@@ -243,7 +326,9 @@ async function requestHandler(
 
   const originalEnd = res.end.bind(res)
   let recordedResponse = false
+  let onEndCleanup: (() => void) | null = null
   res.end = (...args: Parameters<ApiResponse['end']>) => {
+    onEndCleanup?.()
     if (recordedResponse) {
       originalEnd(...args)
       return
@@ -280,73 +365,6 @@ async function requestHandler(
     parsedUrl.pathname === `/${PATH_VERSION}/profiler` ||
     parsedUrl.pathname === `/${PATH_VERSION}/profiler/ui` ||
     parsedUrl.pathname === `/${PATH_VERSION}/profiler/file`
-  if (isMetricsEndpoint) {
-    const metricsConfig = nodelink.options.api.metrics || {}
-    if (!metricsConfig.enabled) {
-      logger(
-        'warn',
-        'Metrics',
-        `Metrics endpoint disabled - ${clientAddress} attempted to access ${parsedUrl.pathname}`
-      )
-      res.writeHead(404, { 'Content-Type': 'text/plain' })
-      res.end('Not Found')
-      return
-    }
-
-    const authConfig = metricsConfig.authorization || {}
-    let authType = authConfig.type
-    if (authType !== 'Bearer' && authType !== 'Basic') {
-      logger(
-        'warn',
-        `Config: metrics authorization.type SHOULD BE one of 'Bearer', 'Basic'.... Defaulting to 'Bearer'!`
-      )
-      authType = 'Bearer'
-    }
-
-    const metricsUsername = authConfig.username || 'admin'
-    const metricsPassword =
-      authConfig.password || nodelink.options.server.password
-
-    const authHeader = getHeaderValue(headerAccess.authorization)
-    const isValidAuth =
-      timingSafeEqualString(authHeader, metricsPassword) ||
-      (authType === 'Bearer' &&
-        timingSafeEqualString(authHeader, `Bearer ${metricsPassword}`)) ||
-      (authType === 'Basic' &&
-        typeof authHeader === 'string' &&
-        authHeader.startsWith('Basic ') &&
-        (() => {
-          try {
-            const decoded = Buffer.from(authHeader.slice(6), 'base64').toString(
-              'utf8'
-            )
-            const colonIndex = decoded.indexOf(':')
-            if (colonIndex === -1) return false
-
-            const user = decoded.slice(0, colonIndex)
-            const pass = decoded.slice(colonIndex + 1)
-
-            const userOk = timingSafeEqualString(user, metricsUsername)
-            const passOk = timingSafeEqualString(pass, metricsPassword)
-            return userOk && passOk
-          } catch {
-            return false
-          }
-        })())
-
-    if (!isValidAuth) {
-      logger(
-        'warn',
-        'Metrics',
-        `Unauthorized metrics access attempt from ${clientAddress} (${authHeader ? 'invalid Authorization header' : 'missing Authorization header'})`
-      )
-      ;(res as unknown as { __traceReason?: string }).__traceReason =
-        'metrics_unauthorized'
-      res.writeHead(401, { 'Content-Type': 'text/plain' })
-      res.end('Unauthorized')
-      return
-    }
-  }
 
   const admissionContext = nodelink.admissionManager.resolveContext(
     req,
@@ -408,7 +426,6 @@ async function requestHandler(
 
   if (admissionDecision.releaseConcurrency) {
     const release = admissionDecision.releaseConcurrency
-    const previousEnd = res.end.bind(res)
     let released = false
     const safeRelease = () => {
       if (!released) {
@@ -417,9 +434,80 @@ async function requestHandler(
       }
     }
 
-    res.end = (...args: Parameters<ApiResponse['end']>) => {
-      safeRelease()
-      previousEnd(...args)
+    onEndCleanup = safeRelease
+    req.on?.('close', safeRelease)
+    ;(
+      res as ApiResponse & {
+        on?: (event: string, listener: () => void) => void
+      }
+    ).on?.('close', safeRelease)
+  }
+
+  if (isMetricsEndpoint) {
+    const metricsConfig = nodelink.options.api.metrics || {}
+    if (!metricsConfig.enabled) {
+      logger(
+        'warn',
+        'Metrics',
+        `Metrics endpoint disabled - ${clientAddress} attempted to access ${parsedUrl.pathname}`
+      )
+      res.writeHead(404, { 'Content-Type': 'text/plain' })
+      res.end('Not Found')
+      return
+    }
+
+    const authConfig = metricsConfig.authorization || {}
+    let authType = authConfig.type
+    if (authType !== 'Bearer' && authType !== 'Basic') {
+      logger(
+        'warn',
+        `Config: metrics authorization.type SHOULD BE one of 'Bearer', 'Basic'.... Defaulting to 'Bearer'!`
+      )
+      authType = 'Bearer'
+    }
+
+    const metricsUsername = authConfig.username || 'admin'
+    const metricsPassword =
+      authConfig.password || nodelink.options.server.password
+
+    const authHeader = getHeaderValue(headerAccess.authorization)
+    const isValidAuth =
+      (authType === 'Bearer' &&
+        timingSafeEqualString(authHeader, `Bearer ${metricsPassword}`)) ||
+      (authType === 'Basic' &&
+        typeof authHeader === 'string' &&
+        authHeader.startsWith('Basic ') &&
+        (() => {
+          try {
+            const decoded = Buffer.from(authHeader.slice(6), 'base64').toString(
+              'utf8'
+            )
+            const colonIndex = decoded.indexOf(':')
+            if (colonIndex === -1) return false
+
+            const user = decoded.slice(0, colonIndex)
+            const pass = decoded.slice(colonIndex + 1)
+
+            const userOk = timingSafeEqualString(user, metricsUsername)
+            const passOk = timingSafeEqualString(pass, metricsPassword)
+            return userOk && passOk
+          } catch {
+            return false
+          }
+        })())
+
+    if (!isValidAuth) {
+      nodelink.admissionManager.recordAuthFailure(remoteAddress)
+      logger(
+        'warn',
+        'Metrics',
+        `Unauthorized metrics access attempt from ${clientAddress} (${authHeader ? 'invalid Authorization header' : 'missing Authorization header'})`
+      )
+      ;(res as unknown as { __traceReason?: string }).__traceReason =
+        'metrics_unauthorized'
+      res.writeHead(401, { 'Content-Type': 'text/plain' })
+      res.end('Unauthorized')
+      return
     }
   }
 
@@ -636,7 +724,7 @@ async function requestHandler(
                 parsedUrl.pathname
               }, Content-Type: ${
                 getHeaderValue(headerAccess['content-type']) || 'N/A'
-              }, Raw Body: '${rawBody}', Headers: ${JSON.stringify(req.headers)}`
+              }, Headers: ${JSON.stringify(redactHeaders(req.headers as Record<string, unknown>))}`
             )
             pushTrace('events', {
               ts: Date.now(),
@@ -674,18 +762,52 @@ async function requestHandler(
   }
   req.body = parsedBody
 
-  headerAccess.authorization = '[REDACTED]'
-  headerAccess.host = '[REDACTED]'
-  if (!isMetricsEndpoint) {
+  const logLevel = nodelink.options.logging?.level
+  const shouldLogRequest =
+    !isMetricsEndpoint &&
+    (logLevel === 'info' || logLevel === 'debug' || !logLevel)
+  if (shouldLogRequest) {
+    const safeHeaders = redactHeaders(req.headers as Record<string, unknown>)
+    const safeBody = req.body ? redactBodyValue(req.body) : undefined
     logger(
       'info',
       'Request',
       `${req.method} | ${clientAddress} [${getHeaderValue(
         headerAccess['user-agent']
-      )}] - ${parsedUrl.pathname} ${JSON.stringify(req.headers)}${
-        req.body ? `\nBody: ${JSON.stringify(req.body)}` : ''
+      )}] - ${parsedUrl.pathname} ${JSON.stringify(safeHeaders)}${
+        safeBody ? `\nBody: ${JSON.stringify(safeBody)}` : ''
       }`
     )
+  }
+
+  const runRoute = async (
+    handler: ApiRouteDefinition['handler']
+  ): Promise<void> => {
+    try {
+      await handler(nodelink, req, res, sendResponse, parsedUrl)
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error)
+      logger(
+        'error',
+        'Server',
+        `Unhandled route error on ${req.method} ${parsedUrl.pathname}: ${errorMessage}`
+      )
+      if (
+        !res.headersSent &&
+        !(res as ApiResponse & { writableEnded?: boolean }).writableEnded
+      ) {
+        sendErrorResponse(
+          req,
+          res,
+          500,
+          'Internal Server Error',
+          'Internal server error',
+          parsedUrl.pathname,
+          trace
+        )
+      }
+    }
   }
 
   const { staticRoutes, dynamicRoutes } = await routesPromise
@@ -703,7 +825,7 @@ async function requestHandler(
       )
     )
       return
-    staticRoute.handler(nodelink, req, res, sendResponse, parsedUrl)
+    await runRoute(staticRoute.handler)
     return
   }
 
@@ -724,7 +846,7 @@ async function requestHandler(
       )
         return
 
-      customRoute.handler(nodelink, req, res, sendResponse, parsedUrl)
+      await runRoute(customRoute.handler)
       return
     }
   }
@@ -735,7 +857,7 @@ async function requestHandler(
         !verifyMethod(parsedUrl, req, res, route.methods, clientAddress, trace)
       )
         return
-      route.handler(nodelink, req, res, sendResponse, parsedUrl)
+      await runRoute(route.handler)
       return
     }
   }

@@ -16,15 +16,15 @@
     "wavemux": "./dist/src/index.js"
   },
   "scripts": {
-    "build": "tsrs --incremental false",
+    "build": "rm -rf dist && tsrs --incremental false",
     "start": "node --dns-result-order=ipv4first --experimental-strip-types src/index.ts",
     "start:experimental": "node --dns-result-order=ipv4first src/index.ts",
     "start:dist": "node --dns-result-order=ipv4first dist/src/index.js",
     "start:bun": "bun run --dns-result-order=ipv4first src/index.ts",
     "build:aot": "bun scripts/compile.ts",
     "type-check": "tsrs --noEmit",
-    "lint": "biome check src/voice src/vendor/ws-server src/api/index.ts src/bootstrap/config.ts src/server/wsRouter.ts src/bootstrap/updater/providers/gitProvider.ts",
-    "format": "biome check --write src/voice src/vendor/ws-server src/api/index.ts src/bootstrap/config.ts src/server/wsRouter.ts src/bootstrap/updater/providers/gitProvider.ts",
+    "lint": "biome check src/voice src/vendor/ws-server src/api/index.ts src/api/decodeTrack.ts src/api/trackstream.ts src/api/loadTracks.ts src/api/sessions.id.ts src/api/info.ts src/bootstrap/config.ts src/server/wsRouter.ts src/server/wsSession.ts src/utils/urlSafety.ts src/bootstrap/updater/providers/gitProvider.ts",
+    "format": "biome check --write src/voice src/vendor/ws-server src/api/index.ts src/api/decodeTrack.ts src/api/trackstream.ts src/api/loadTracks.ts src/api/sessions.id.ts src/api/info.ts src/bootstrap/config.ts src/server/wsRouter.ts src/server/wsSession.ts src/utils/urlSafety.ts src/bootstrap/updater/providers/gitProvider.ts",
     "test": "node --test --test-timeout=10000 --experimental-strip-types 'src/**/*.test.ts'",
     "prepare": "husky"
   },

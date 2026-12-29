@@ -235,9 +235,24 @@ async function handler(
     return
   }
 
+  let decodedTrack: ReturnType<typeof decodeTrack>
   try {
-    const decodedTrack = decodeTrack(encodedTrack)
+    decodedTrack = decodeTrack(encodedTrack)
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : 'Invalid encodedTrack'
+    sendErrorResponse(
+      req,
+      res,
+      400,
+      'Bad Request',
+      errorMessage,
+      parsedUrl.pathname
+    )
+    return
+  }
 
+  try {
     let urlResult: TrackUrlResponse
     if (runtime.workerManager) {
       const worker = runtime.workerManager.getBestWorker()
@@ -284,8 +299,7 @@ async function handler(
       500,
       'Internal Server Error',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

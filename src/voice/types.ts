@@ -75,7 +75,8 @@ export interface VoiceTransport {
     frame: Int16Array,
     sampleRate: number,
     channels: number
-  ): Promise<void>
+  ): Promise<boolean | undefined>
+  clearQueue?(): void
   setMute(muted: boolean): Promise<void>
   setDeaf(deafened: boolean): Promise<void>
   disconnect(reason?: string): Promise<void>

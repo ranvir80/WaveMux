@@ -2994,15 +2994,16 @@ function sendErrorResponse(
   path: string,
   trace = false
 ): void {
+  const exposeStack = trace && process.env.WAVEMUX_EXPOSE_STACK === 'true'
   const errorPayload = {
     timestamp: Date.now(),
     status,
     error,
-    trace: trace ? new Error().stack : undefined,
+    trace: exposeStack ? new Error().stack : undefined,
     message,
     path
   }
-  sendResponse(req, res, errorPayload, status, trace)
+  sendResponse(req, res, errorPayload, status, exposeStack)
 }
 
 /**

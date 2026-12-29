@@ -22,13 +22,14 @@ import type {
   HttpResponseHeaders,
   TrackEncodeInput
 } from '../typings/utils.types.ts'
+import { assertPublicHttpUrl } from '../utils/urlSafety.ts'
 import { encodeTrack, getVersion, http1makeRequest, logger } from '../utils.ts'
 
 /**
  * Default user agent for HTTP source requests.
  * @internal
  */
-const DEFAULT_HTTP_USER_AGENT = `Mozilla/5.0 (compatible; NodeLink/${getVersion()})`
+const DEFAULT_HTTP_USER_AGENT = `Mozilla/5.0 (compatible; WaveMux/${getVersion()})`
 
 /**
  * Extracts file extension from URL.
@@ -304,6 +305,7 @@ export default class HttpSource implements SourceInstance {
    */
   public async resolve(url: string): Promise<SourceResult> {
     try {
+      await assertPublicHttpUrl(url)
       const userAgent = this.config.userAgent || DEFAULT_HTTP_USER_AGENT
       const requestHeaders = { 'User-Agent': userAgent }
       const validAudioPrefixes = ['audio/', 'video/']
@@ -363,6 +365,11 @@ export default class HttpSource implements SourceInstance {
           loadType: 'error',
           exception: { message: String(data.error), severity: 'common' }
         }
+      }
+
+      const finalUrl = (data as HttpRequestResult).finalUrl
+      if (finalUrl && finalUrl !== url) {
+        await assertPublicHttpUrl(finalUrl)
       }
 
       if (((data as HttpRequestResult).statusCode || 0) >= 400) {
@@ -540,15 +547,25 @@ export default class HttpSource implements SourceInstance {
         streamUrl: string,
         startByte = 0
       ): Promise<Awaited<ReturnType<typeof http1makeRequest>>> => {
+        await assertPublicHttpUrl(streamUrl)
         const headers =
           startByte > 0
             ? { ...baseHeaders, Range: `bytes=${startByte}-` }
             : baseHeaders
-        return await http1makeRequest(streamUrl, {
+        const res = await http1makeRequest(streamUrl, {
           method: 'GET',
           streamOnly: true,
           headers
         })
+        if (res.finalUrl && res.finalUrl !== streamUrl) {
+          try {
+            await assertPublicHttpUrl(res.finalUrl)
+          } catch (err) {
+            ;(res.stream as unknown as Readable | undefined)?.destroy?.()
+            throw err
+          }
+        }
+        return res
       }
 
       let response = await requestStream(url)

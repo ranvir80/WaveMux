@@ -120,8 +120,7 @@ function handler(
       400,
       'Bad Request',
       MISSING_ENCODED_TRACK_MESSAGE,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -133,15 +132,14 @@ function handler(
   } catch (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to decode track'
-    logger('error', 'Tracks', `Failed to decode track ${encodedTrack}:`, error)
+    logger('warn', 'Tracks', `Invalid encodedTrack rejected: ${errorMessage}`)
     sendErrorResponse(
       req,
       res,
-      500,
-      'Failed to decode track',
+      400,
+      'Bad Request',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

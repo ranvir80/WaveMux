@@ -45,7 +45,13 @@ function _attachDisconnectHandler(
     if (session.resuming) {
       context.sessions.pause(sessionId)
     } else {
-      context.sessions.shutdown(sessionId)
+      void context.sessions.shutdown(sessionId).catch((err: unknown) => {
+        logger(
+          'error',
+          'SessionManager',
+          `Failed to shut down session ${sessionId}: ${err instanceof Error ? err.message : String(err)}`
+        )
+      })
     }
 
     context.statsManager.setWebsocketConnections(context.sessions.activeCount)
@@ -165,23 +171,34 @@ function _resumeSession(
   context.statsManager.incrementSessionResume(clientInfo.name, true)
   _attachDisconnectHandler(context, socket, oldSessionId, clientInfo)
 
-  socket.send(
-    JSON.stringify({
-      op: 'ready',
-      resumed: true,
-      sessionId: oldSessionId
-    })
-  )
-
-  if (context.sourceHealthManager?.isEnabled) {
-    socket.send(JSON.stringify(context.sourceHealthManager.getSnapshot()))
+  try {
+    socket.send(
+      JSON.stringify({
+        op: 'ready',
+        resumed: true,
+        sessionId: oldSessionId
+      })
+    )
+    if (context.sourceHealthManager?.isEnabled) {
+      socket.send(JSON.stringify(context.sourceHealthManager.getSnapshot()))
+    }
+  } catch {
+    return false
   }
 
-  /* INFO: Flush all events that occurred while the client was disconnected */
+  /* INFO: Flush queued events and retain any unsent tail if the socket drops mid-flush. */
+  let sentCount = 0
   for (const event of session.eventQueue) {
-    socket.send(event)
+    try {
+      if (socket.send(event) === false) break
+      sentCount++
+    } catch {
+      break
+    }
   }
-  session.eventQueue.length = 0
+  if (sentCount > 0) {
+    session.eventQueue.splice(0, sentCount)
+  }
 
   _syncResumedPlayers(context, session)
   return true
@@ -204,17 +221,19 @@ function _createNewSession(
 
   _attachDisconnectHandler(context, socket, sessionId, clientInfo)
 
-  socket.send(
-    JSON.stringify({
-      op: 'ready',
-      resumed: false,
-      sessionId
-    })
-  )
+  try {
+    socket.send(
+      JSON.stringify({
+        op: 'ready',
+        resumed: false,
+        sessionId
+      })
+    )
 
-  if (context.sourceHealthManager?.isEnabled) {
-    socket.send(JSON.stringify(context.sourceHealthManager.getSnapshot()))
-  }
+    if (context.sourceHealthManager?.isEnabled) {
+      socket.send(JSON.stringify(context.sourceHealthManager.getSnapshot()))
+    }
+  } catch {}
 }
 
 /* INFO: Top-level handler for incoming gateway WebSocket client connections */

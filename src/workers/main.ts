@@ -2298,7 +2298,7 @@ async function processQueue(queueKey: string): Promise<void> {
         players.set(playerKey, player)
 
         if (voice) player.updateVoice(voice)
-        if (volume) player.volume(volume)
+        if (volume !== undefined) player.volume(volume)
         if (filters && Object.keys(filters).length > 0)
           player.setFilters(filters)
 

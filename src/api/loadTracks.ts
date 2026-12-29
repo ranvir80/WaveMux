@@ -105,7 +105,7 @@ function parseIdentifier(
       return {
         kind: 'search',
         source: normalizeDefaultSearchSource(defaultSearchSource),
-        query: cleanQuery
+        query: `isrc:${cleanQuery}`
       }
     }
     return { kind: 'search', source: groups.source, query: cleanQuery }
@@ -176,8 +176,7 @@ async function handler(
       400,
       'missing identifier parameter',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 
@@ -190,8 +189,7 @@ async function handler(
       400,
       'missing identifier parameter',
       IDENTIFIER_REQUIRED_MESSAGE,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 
@@ -201,6 +199,16 @@ async function handler(
     identifier,
     nodelink.options.search.defaultSource
   )
+  if (target.kind === 'search' && !target.source) {
+    return sendErrorResponse(
+      req,
+      res,
+      400,
+      'Bad Request',
+      'No search source specified and no default search source is configured.',
+      parsedUrl.pathname
+    )
+  }
   const workerRequest = buildWorkerRequest(target)
   const runtime = nodelink as LoadTracksRuntime
 
@@ -249,14 +257,18 @@ async function handler(
       `Failed to load track with identifier "${identifier}":`,
       error
     )
+    const status = /not found|no default|disabled|not available/i.test(
+      error.message || ''
+    )
+      ? 400
+      : 500
     return sendErrorResponse(
       req,
       res,
-      500,
-      'failed to load track',
+      status,
+      status === 400 ? 'Bad Request' : 'failed to load track',
       error.message || 'Failed to load track',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

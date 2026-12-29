@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import process from 'node:process'
 import type {
   ApiNodelinkServer,
@@ -330,7 +331,7 @@ function getPlugins(
     name: plugin.name,
     version: plugin.meta?.version ?? '0.0.0',
     author: plugin.meta?.author ?? null,
-    path: plugin.path || null
+    path: plugin.path ? basename(plugin.path) : null
   }))
 }
 

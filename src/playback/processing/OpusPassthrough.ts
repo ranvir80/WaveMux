@@ -71,6 +71,9 @@ export interface OpusPassthroughEligibility {
 export function canPassthroughWebmOpus(
   ctx: OpusPassthroughEligibility
 ): boolean {
+  const outputFormat =
+    ctx.nodelink.options.playback.voice?.outputFormat ?? 'pcm'
+  if (outputFormat !== 'opus') return false
   if (!ctx.isWebmOpus || ctx.returnPCM || ctx.isProtectedMode) return false
   if (ctx.enableCrossfade || ctx.enableAGC || ctx.hasSeekOrTrim) return false
   if (ctx.volume !== 1.0 || hasActiveFilterState(ctx.initialFilters))

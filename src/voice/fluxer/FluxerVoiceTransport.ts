@@ -39,6 +39,29 @@ interface ReceiveEntry {
   abort: AbortController
 }
 
+const STATS_POLL_INTERVAL_MS = 5000
+const MAX_CONSECUTIVE_CAPTURE_ERRORS = 25
+
+const NON_RECOVERABLE_DISCONNECT_REASONS = new Set([
+  'CLIENT_INITIATED',
+  'DUPLICATE_IDENTITY',
+  'PARTICIPANT_REMOVED',
+  'ROOM_DELETED',
+  'ROOM_CLOSED',
+  'USER_REJECTED'
+])
+
+function formatDisconnectReason(lk: LiveKitModule, reason: unknown): string {
+  if (typeof reason === 'number') {
+    const mapped = (
+      lk.DisconnectReason as unknown as Record<number, string | undefined>
+    )[reason]
+    if (mapped) return mapped
+  }
+  if (typeof reason === 'string' && reason.trim()) return reason
+  return 'disconnected'
+}
+
 let liveKitPromise: Promise<LiveKitModule> | null = null
 
 async function loadLiveKit(): Promise<LiveKitModule> {
@@ -69,7 +92,9 @@ export class FluxerVoiceTransport implements VoiceTransport {
   private disconnecting = false
   private reconnectAttempts = 0
   private reconnectTimer: NodeJS.Timeout | null = null
+  private statsTimer: NodeJS.Timeout | null = null
   private connectEpoch = 0
+  private consecutiveCaptureErrors = 0
 
   private readonly stateListeners = new Set<
     (state: VoiceTransportState, error?: Error) => void
@@ -91,7 +116,7 @@ export class FluxerVoiceTransport implements VoiceTransport {
       receiveEnabled: options.receiveEnabled ?? false,
       defaultRoomPattern:
         options.defaultRoomPattern ?? 'guild_{guildId}_channel_{channelId}',
-      queueSizeMs: options.queueSizeMs ?? 100,
+      queueSizeMs: options.queueSizeMs ?? 1000,
       receiveHighWaterMarkBytes: options.receiveHighWaterMarkBytes ?? 64 * 1024
     }
     this.receiveEnabled = this.opts.receiveEnabled
@@ -182,6 +207,8 @@ export class FluxerVoiceTransport implements VoiceTransport {
       this.localTrack = track
       this.localTrackSid = publication.sid ?? null
       this.reconnectAttempts = 0
+      this.consecutiveCaptureErrors = 0
+      this.startStatsPolling(room, epoch)
 
       this.setState({
         status: 'connected',
@@ -279,30 +306,77 @@ export class FluxerVoiceTransport implements VoiceTransport {
     frame: Int16Array,
     sampleRate: number,
     channels: number
-  ): Promise<void> {
-    if (this.muted || !this.audioSource || !this.state.connected) return
+  ): Promise<boolean> {
+    if (this.muted || !this.audioSource || !this.state.connected) return false
     const lk = this.lk
-    if (!lk) return
+    if (!lk) return false
 
     const samplesPerChannel =
       channels > 0
         ? Math.floor(frame.length / channels)
         : PCM_SAMPLES_PER_CHANNEL
-    if (samplesPerChannel <= 0) return
+    if (samplesPerChannel <= 0) return false
 
+    const source = this.audioSource
+    const epoch = this.connectEpoch
     const audioFrame = new lk.AudioFrame(
       frame,
       sampleRate,
       channels,
       samplesPerChannel
     )
-    await this.audioSource.captureFrame(audioFrame)
+    try {
+      await source.captureFrame(audioFrame)
+      this.consecutiveCaptureErrors = 0
+      return true
+    } catch (err) {
+      if (
+        this.disconnecting ||
+        epoch !== this.connectEpoch ||
+        !this.state.connected ||
+        this.audioSource !== source
+      ) {
+        return false
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      const isTransientInvalidState =
+        message.includes('InvalidState') ||
+        message.includes('failed to capture frame')
+      if (isTransientInvalidState) {
+        this.consecutiveCaptureErrors++
+        try {
+          source.clearQueue()
+        } catch {}
+        if (
+          this.consecutiveCaptureErrors === 1 ||
+          this.consecutiveCaptureErrors % 10 === 0
+        ) {
+          logger(
+            'warn',
+            'FluxerVoice',
+            `Transient LiveKit captureFrame error (${this.consecutiveCaptureErrors}/${MAX_CONSECUTIVE_CAPTURE_ERRORS}): ${message}`
+          )
+        }
+        if (this.consecutiveCaptureErrors < MAX_CONSECUTIVE_CAPTURE_ERRORS) {
+          return false
+        }
+      }
+      throw err
+    }
+  }
+
+  clearQueue(): void {
+    try {
+      this.audioSource?.clearQueue()
+    } catch {}
   }
 
   async setMute(muted: boolean): Promise<void> {
     this.muted = muted
     if (muted) {
-      this.audioSource?.clearQueue()
+      try {
+        this.audioSource?.clearQueue()
+      } catch {}
     }
   }
 
@@ -402,7 +476,8 @@ export class FluxerVoiceTransport implements VoiceTransport {
 
     room.on(lk.RoomEvent.Disconnected, (reason) => {
       if (epoch !== this.connectEpoch || this.disconnecting) return
-      const reasonText = String(reason ?? 'disconnected')
+      this.stopStatsPolling()
+      const reasonText = formatDisconnectReason(lk, reason)
       this.setState({
         status: 'disconnected',
         ping: 0,
@@ -410,7 +485,16 @@ export class FluxerVoiceTransport implements VoiceTransport {
         room: null,
         reason: reasonText
       })
-      this.scheduleReconnect(reasonText)
+      if (!NON_RECOVERABLE_DISCONNECT_REASONS.has(reasonText)) {
+        this.scheduleReconnect(reasonText)
+      }
+    })
+
+    room.on(lk.RoomEvent.LocalTrackRepublished, (publication) => {
+      if (epoch !== this.connectEpoch || this.disconnecting) return
+      if (publication.sid) {
+        this.localTrackSid = publication.sid
+      }
     })
 
     room.on(
@@ -420,6 +504,7 @@ export class FluxerVoiceTransport implements VoiceTransport {
         publication,
         participant: LiveKitRemoteParticipant
       ) => {
+        if (epoch !== this.connectEpoch || this.disconnecting) return
         if (!this.receiveEnabled || this.deafened) return
         if (track.kind !== lk.TrackKind.KIND_AUDIO) return
         const trackKey = this.buildTrackKey(
@@ -437,6 +522,7 @@ export class FluxerVoiceTransport implements VoiceTransport {
         publication,
         participant: LiveKitRemoteParticipant
       ) => {
+        if (epoch !== this.connectEpoch || this.disconnecting) return
         const trackKey = this.buildTrackKey(
           participant.identity,
           track.sid ?? publication.sid
@@ -528,13 +614,14 @@ export class FluxerVoiceTransport implements VoiceTransport {
           if (done || abort.signal.aborted) break
           if (!value?.data?.length || passThrough.destroyed) continue
 
-          // Copy out of the FFI buffer so subsequent reads cannot corrupt queued chunks.
-          const copied = Buffer.from(
-            value.data.buffer,
-            value.data.byteOffset,
-            value.data.byteLength
+          // Copy once out of the FFI buffer so subsequent reads cannot corrupt queued chunks.
+          const ownedCopy = Buffer.from(
+            new Uint8Array(
+              value.data.buffer,
+              value.data.byteOffset,
+              value.data.byteLength
+            )
           )
-          const ownedCopy = Buffer.from(copied)
 
           if (!passThrough.write(ownedCopy)) {
             await new Promise<void>((resolve) => {
@@ -593,12 +680,22 @@ export class FluxerVoiceTransport implements VoiceTransport {
   }
 
   private scheduleReconnect(reason: string): void {
-    if (
-      !this.opts.autoReconnect ||
-      !this.credentials ||
-      this.disconnecting ||
-      this.reconnectAttempts >= this.opts.reconnectMaxAttempts
-    ) {
+    if (!this.opts.autoReconnect || !this.credentials || this.disconnecting) {
+      return
+    }
+    if (this.reconnectAttempts >= this.opts.reconnectMaxAttempts) {
+      logger(
+        'error',
+        'FluxerVoice',
+        `Exhausted ${this.opts.reconnectMaxAttempts} reconnect attempts (last reason: ${reason}). Triggering circuit breaker.`
+      )
+      this.setState({
+        status: 'disconnected',
+        ping: 0,
+        connected: false,
+        room: null,
+        reason: 'reconnect_circuit_breaker'
+      })
       return
     }
 
@@ -633,7 +730,66 @@ export class FluxerVoiceTransport implements VoiceTransport {
     }
   }
 
+  private startStatsPolling(room: LiveKitRoom, epoch: number): void {
+    this.stopStatsPolling()
+    this.statsTimer = setInterval(() => {
+      if (
+        this.disconnecting ||
+        epoch !== this.connectEpoch ||
+        this.room !== room
+      ) {
+        this.stopStatsPolling()
+        return
+      }
+      void room
+        .getRtcStats()
+        .then((stats) => {
+          if (
+            this.disconnecting ||
+            epoch !== this.connectEpoch ||
+            this.room !== room ||
+            !this.state.connected
+          ) {
+            return
+          }
+          const groups = [stats.publisherStats, stats.subscriberStats]
+          for (const list of groups) {
+            for (const entry of list) {
+              if (entry.stats.case !== 'candidatePair') continue
+              const pair = entry.stats.value.candidatePair
+              if (!pair?.nominated) continue
+              const rttSec = pair.currentRoundTripTime
+              if (
+                typeof rttSec === 'number' &&
+                Number.isFinite(rttSec) &&
+                rttSec >= 0
+              ) {
+                const pingMs = Math.round(rttSec * 1000)
+                if (pingMs !== this.state.ping) {
+                  this.setState({ ...this.state, ping: pingMs })
+                }
+                return
+              }
+            }
+          }
+        })
+        .catch(() => {})
+    }, STATS_POLL_INTERVAL_MS)
+    if (typeof this.statsTimer.unref === 'function') {
+      this.statsTimer.unref()
+    }
+  }
+
+  private stopStatsPolling(): void {
+    if (this.statsTimer) {
+      clearInterval(this.statsTimer)
+      this.statsTimer = null
+    }
+  }
+
   private async teardownRoom(): Promise<void> {
+    this.stopStatsPolling()
+    this.consecutiveCaptureErrors = 0
     const room = this.room
     const localTrack = this.localTrack
     const localTrackSid = this.localTrackSid

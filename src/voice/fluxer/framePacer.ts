@@ -6,6 +6,7 @@ export const PCM_SAMPLES_PER_CHANNEL =
 export const PCM_INT16_SAMPLES_PER_FRAME =
   PCM_SAMPLES_PER_CHANNEL * PCM_CHANNELS // 1920
 export const PCM_BYTES_PER_FRAME = PCM_INT16_SAMPLES_PER_FRAME * 2 // 3840
+const EMPTY_BUFFER = Buffer.alloc(0)
 
 export interface PacedFrameStats {
   framesSent: number
@@ -22,7 +23,7 @@ export interface FramePacerOptions {
     pcm: Int16Array,
     sampleRate: number,
     channels: number
-  ) => Promise<void>
+  ) => Promise<boolean | undefined>
   onStuck?: () => void
   onError?: (err: Error) => void
   onDrain?: () => void
@@ -37,7 +38,7 @@ export interface FramePacerOptions {
  * Always uses subarray views (never slice) per @livekit/rtc-node buffer guidance.
  */
 export class PcmFrameFramer {
-  private pending: Buffer = Buffer.alloc(0)
+  private pending: Buffer = EMPTY_BUFFER
   private readonly frameBytes: number
 
   constructor(frameBytes = PCM_BYTES_PER_FRAME) {
@@ -62,29 +63,26 @@ export class PcmFrameFramer {
     }
 
     this.pending =
-      offset < data.length
-        ? Buffer.from(data.subarray(offset))
-        : Buffer.alloc(0)
+      offset < data.length ? Buffer.from(data.subarray(offset)) : EMPTY_BUFFER
     return frames
   }
 
   flush(padWithSilence = false): Int16Array | null {
     if (this.pending.length === 0) return null
     if (!padWithSilence && this.pending.length < this.frameBytes) {
-      this.pending = Buffer.alloc(0)
+      this.pending = EMPTY_BUFFER
       return null
     }
     const aligned = new Int16Array(this.frameBytes / 2)
     const copyLen = Math.min(this.pending.length, this.frameBytes)
     const src = this.pending.subarray(0, copyLen)
-    const srcBytes = Buffer.from(aligned.buffer)
-    src.copy(srcBytes, 0, 0, copyLen)
-    this.pending = Buffer.alloc(0)
+    src.copy(Buffer.from(aligned.buffer), 0, 0, copyLen)
+    this.pending = EMPTY_BUFFER
     return aligned
   }
 
   reset(): void {
-    this.pending = Buffer.alloc(0)
+    this.pending = EMPTY_BUFFER
   }
 }
 
@@ -104,13 +102,15 @@ export class FramePacer {
   private readonly lowWaterFrames: number
   private readonly stuckTimeoutMs: number
 
-  private readonly queue: Int16Array[] = []
+  private queue: Array<Int16Array | undefined> = []
+  private queueHead = 0
   private timer: NodeJS.Timeout | null = null
   private nextTickNs = 0n
   private paused = false
   private running = false
   private draining = false
   private inFlightCount = 0
+  private generation = 0
   private lastDataAt = 0
   private stuckEmitted = false
 
@@ -126,7 +126,7 @@ export class FramePacer {
       Math.round((options.frameDurationMs ?? PCM_FRAME_DURATION_MS) * 1_000_000)
     )
     this.maxBufferedFrames = options.maxBufferedFrames ?? 50
-    this.maxInFlight = options.maxInFlight ?? 4
+    this.maxInFlight = options.maxInFlight ?? 2
     this.onFrame = options.onFrame
     this.onStuck = options.onStuck
     this.onError = options.onError
@@ -140,7 +140,7 @@ export class FramePacer {
   }
 
   get queuedCount(): number {
-    return this.queue.length
+    return this.queue.length - this.queueHead
   }
 
   get isRunning(): boolean {
@@ -155,13 +155,33 @@ export class FramePacer {
     this.lastDataAt = Date.now()
     this.stuckEmitted = false
     this.draining = false
-    if (this.queue.length >= this.maxBufferedFrames) {
-      this.queue.shift()
+    // Hard safety cap prevents unbounded RAM if a caller ignores false backpressure signals.
+    const hardCap = this.maxBufferedFrames * 4
+    if (this.queuedCount >= hardCap) {
+      this.dequeue()
       this.stats.framesDropped++
       this.onStats?.(this.stats)
     }
     this.queue.push(frame)
-    return this.queue.length < this.maxBufferedFrames
+    return this.queuedCount < this.maxBufferedFrames
+  }
+
+  private dequeue(): Int16Array | undefined {
+    if (this.queueHead >= this.queue.length) return undefined
+    const frame = this.queue[this.queueHead]
+    this.queue[this.queueHead] = undefined
+    this.queueHead++
+    if (this.queueHead === this.queue.length) {
+      this.queue.length = 0
+      this.queueHead = 0
+    } else if (
+      this.queueHead >= 64 &&
+      this.queueHead * 2 >= this.queue.length
+    ) {
+      this.queue.splice(0, this.queueHead)
+      this.queueHead = 0
+    }
+    return frame
   }
 
   markInputEnded(): void {
@@ -199,12 +219,17 @@ export class FramePacer {
   stop(clearQueue = true): void {
     this.running = false
     this.draining = false
+    if (clearQueue) {
+      this.generation++
+      this.inFlightCount = 0
+    }
     if (this.timer) {
       clearTimeout(this.timer)
       this.timer = null
     }
     if (clearQueue) {
       this.queue.length = 0
+      this.queueHead = 0
     }
   }
 
@@ -217,7 +242,7 @@ export class FramePacer {
   }
 
   private checkDrained(): void {
-    if (this.draining && this.queue.length === 0 && this.inFlightCount === 0) {
+    if (this.draining && this.queuedCount === 0 && this.inFlightCount === 0) {
       this.draining = false
       this.stop(false)
       this.onDrain?.()
@@ -244,25 +269,33 @@ export class FramePacer {
 
     this.nextTickNs += this.frameDurationNs
     const nowNs = process.hrtime.bigint()
-    if (nowNs - this.nextTickNs > this.frameDurationNs * 5n) {
+    // Avoid bursting multiple 0ms catch-up frames after a brief stall; that overflows LiveKit AudioSource.
+    if (nowNs - this.nextTickNs > this.frameDurationNs) {
       this.nextTickNs = nowNs + this.frameDurationNs
     }
 
     if (!this.paused) {
-      const frame = this.queue.shift()
-      if (this.queue.length <= this.lowWaterFrames) {
+      const frame = this.dequeue()
+      if (this.queuedCount <= this.lowWaterFrames) {
         this.onLowWater?.()
       }
       if (frame) {
         if (this.inFlightCount < this.maxInFlight) {
+          const gen = this.generation
           this.stats.framesExpected++
           this.inFlightCount++
           this.onFrame(frame, PCM_SAMPLE_RATE, PCM_CHANNELS)
-            .then(() => {
-              this.stats.framesSent++
+            .then((sent) => {
+              if (gen !== this.generation) return
+              if (sent === false) {
+                this.stats.framesNulled++
+              } else {
+                this.stats.framesSent++
+              }
               this.onStats?.(this.stats)
             })
             .catch((err: unknown) => {
+              if (gen !== this.generation) return
               this.stats.framesDropped++
               this.onStats?.(this.stats)
               this.onError?.(
@@ -270,6 +303,7 @@ export class FramePacer {
               )
             })
             .finally(() => {
+              if (gen !== this.generation) return
               this.inFlightCount--
               this.checkDrained()
             })

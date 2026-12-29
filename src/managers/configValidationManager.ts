@@ -36,10 +36,10 @@ export default class ConfigValidationManager {
             default: 'default',
             optional: true
           },
-          password: { type: 'string', min: 1, optional: true },
+          password: { type: 'string', min: 1 },
           useBunServer: { type: 'boolean', default: true, optional: true },
           cors: { type: 'boolean', default: false, optional: true },
-          maxBodySize: { type: 'number', integer: true, optional: true },
+          maxBodySize: { type: 'number', integer: true, min: 1, optional: true },
           bodyTimeout: { type: 'number', integer: true, optional: true },
           headersTimeout: { type: 'number', integer: true, optional: true },
           keepAliveTimeout: { type: 'number', integer: true, optional: true },

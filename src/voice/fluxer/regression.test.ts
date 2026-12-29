@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
+import SessionManager from '../../managers/sessionManager.ts'
 import { DuckingController } from '../../playback/processing/DuckingController.ts'
+import { canPassthroughWebmOpus } from '../../playback/processing/OpusPassthrough.ts'
+import { assertPublicHttpUrl } from '../../utils/urlSafety.ts'
 import { applyEnvOverrides, timingSafeEqualString } from '../../utils.ts'
 import {
   createVoiceConnection,
   FluxerVoiceTransport,
-  MockVoiceTransport
+  MockVoiceTransport,
+  type VoiceTransport,
+  type VoiceTransportState
 } from '../index.ts'
 import {
   parseVoiceFrameHeader,
@@ -15,6 +20,7 @@ import {
 } from '../voiceFrames.ts'
 import { createVoiceRelay } from '../voiceRelay.ts'
 import {
+  FramePacer,
   PCM_BYTES_PER_FRAME,
   PCM_INT16_SAMPLES_PER_FRAME,
   PCM_SAMPLE_RATE,
@@ -150,7 +156,7 @@ describe('WaveMux regression suite', () => {
 
     let idleSeenAtFrames = -1
     conn.on('playerStateChange', (_prev, next) => {
-      if (next.status === 'idle' && next.reason === 'ended') {
+      if (next.status === 'idle' && next.reason === 'finished') {
         idleSeenAtFrames = mock.getSnapshot().framesReceived
       }
     })
@@ -236,7 +242,7 @@ describe('WaveMux regression suite', () => {
     conn.destroy()
   })
 
-  it('1.5 concurrent connect() calls only invoke latest callback', async () => {
+  it('1.5 concurrent connect() calls transfer earlier callbacks to latest connect', async () => {
     let resolveFirst: () => void = () => {}
     let calls = 0
     const slowTransport = new MockVoiceTransport()
@@ -265,7 +271,7 @@ describe('WaveMux regression suite', () => {
     resolveFirst()
     await waitMs(20)
 
-    assert.deepEqual(fired, ['second'])
+    assert.deepEqual(fired, ['first', 'second'])
     conn.destroy()
   })
 
@@ -401,5 +407,467 @@ describe('WaveMux regression suite', () => {
     assert.equal(pcmStream.isPaused(), false)
 
     conn.destroy()
+  })
+
+  it('play() emits playing with reason "requested" to trigger player TrackStartEvent contract', async () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043910',
+        userId: '1489002100000043911',
+        transport: 'mock'
+      },
+      mock
+    )
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043912'
+    })
+    conn.voiceServerUpdate({ endpoint: 'wss://voice.local', token: 'tok-1' })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+
+    const pcmStream = new PassThrough()
+    const playingState = new Promise<{ status: string; reason?: string }>(
+      (resolve) => {
+        conn.once('playerStateChange', (_prev, next) => resolve(next))
+      }
+    )
+    conn.play({
+      pcmStream,
+      stream: pcmStream,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        pcmStream.destroy()
+      }
+    })
+    const next = await playingState
+    assert.equal(next.status, 'playing')
+    assert.equal(next.reason, 'requested')
+    conn.destroy()
+  })
+
+  it('play() with destroyed/missing stream emits idle with loadFailed instead of hanging', async () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043920',
+        userId: '1489002100000043921',
+        transport: 'mock'
+      },
+      mock
+    )
+    const states: Array<{ status: string; reason?: string }> = []
+    conn.on('playerStateChange', (_prev, next) => states.push(next))
+
+    const destroyed = new PassThrough()
+    destroyed.destroy()
+    conn.play({
+      pcmStream: destroyed,
+      stream: destroyed,
+      setVolume() {},
+      setFilters() {},
+      destroy() {}
+    })
+    assert.deepEqual(states, [{ status: 'idle', reason: 'loadFailed' }])
+    conn.destroy()
+  })
+
+  it('connect() does not double-emit error when transport already reported failure via stateChange', async () => {
+    let listener: ((state: VoiceTransportState, error?: Error) => void) | null =
+      null
+    const failingTransport: VoiceTransport = {
+      async connect() {
+        const err = new Error('livekit dns failure')
+        listener?.(
+          {
+            status: 'failed',
+            ping: 0,
+            connected: false,
+            room: 'r1',
+            reason: err.message
+          },
+          err
+        )
+        throw err
+      },
+      async updateCredentials() {},
+      async pushPcmFrame() {
+        return true
+      },
+      async setMute() {},
+      async setDeaf() {},
+      async disconnect() {},
+      getState: () => ({
+        status: 'failed',
+        ping: 0,
+        connected: false,
+        room: null
+      }),
+      onStateChange(cb) {
+        listener = cb
+        return () => {
+          listener = null
+        }
+      }
+    }
+
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043930',
+        userId: '1489002100000043931',
+        transport: 'mock'
+      },
+      failingTransport
+    )
+    const errors: string[] = []
+    conn.on('error', (err) => errors.push(err.message))
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043932'
+    })
+    conn.voiceServerUpdate({ endpoint: 'wss://voice.local', token: 'tok-1' })
+    conn.connect()
+    await waitMs(25)
+
+    assert.deepEqual(errors, ['livekit dns failure'])
+    conn.destroy()
+  })
+
+  it('forwards reconnect_circuit_breaker stateChange even when already disconnected', () => {
+    const listeners = new Set<
+      (state: VoiceTransportState, error?: Error) => void
+    >()
+    const emitState = (state: VoiceTransportState) => {
+      for (const cb of listeners) cb(state)
+    }
+    const transport: VoiceTransport = {
+      async connect() {},
+      async updateCredentials() {},
+      async pushPcmFrame() {
+        return true
+      },
+      async setMute() {},
+      async setDeaf() {},
+      async disconnect() {},
+      getState: () => ({
+        status: 'disconnected',
+        ping: 0,
+        connected: false,
+        room: null
+      }),
+      onStateChange(cb) {
+        listeners.add(cb)
+        return () => {
+          listeners.delete(cb)
+        }
+      }
+    }
+
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043940',
+        userId: '1489002100000043941',
+        transport: 'mock'
+      },
+      transport
+    )
+    const seen: Array<{ status: string; reason?: string }> = []
+    conn.on('stateChange', (_prev, next) => seen.push(next))
+
+    emitState({
+      status: 'disconnected',
+      ping: 0,
+      connected: false,
+      room: null,
+      reason: 'SERVER_SHUTDOWN'
+    })
+    emitState({
+      status: 'disconnected',
+      ping: 0,
+      connected: false,
+      room: null,
+      reason: 'reconnect_circuit_breaker'
+    })
+    assert.deepEqual(seen, [
+      { status: 'disconnected', reason: 'reconnect_circuit_breaker' }
+    ])
+    conn.destroy()
+  })
+
+  it('FramePacer.stop(true) ignores stale in-flight frame errors from a replaced track', async () => {
+    let rejectFirst: ((err: Error) => void) | null = null
+    const errors: string[] = []
+    const pacer = new FramePacer({
+      frameDurationMs: 10,
+      onFrame: () =>
+        new Promise<boolean>((_resolve, reject) => {
+          if (!rejectFirst) rejectFirst = reject
+        }),
+      onError: (err) => errors.push(err.message)
+    })
+
+    pacer.enqueue(new Int16Array(1920))
+    pacer.start()
+    await waitMs(25)
+    assert.ok(rejectFirst !== null)
+
+    pacer.stop(true)
+    ;(rejectFirst as (err: Error) => void)(new Error('stale frame failure'))
+    await waitMs(15)
+
+    assert.deepEqual(errors, [])
+  })
+
+  it('canPassthroughWebmOpus disables passthrough when outputFormat is pcm and allows it for opus', () => {
+    const baseCtx = {
+      isWebmOpus: true,
+      returnPCM: false,
+      isProtectedMode: false,
+      enableCrossfade: false,
+      enableAGC: false,
+      hasSeekOrTrim: false,
+      volume: 1.0,
+      audioMixer: null
+    }
+    const pcmNode = {
+      options: { playback: { voice: { outputFormat: 'pcm' } } }
+    } as unknown as Parameters<typeof canPassthroughWebmOpus>[0]['nodelink']
+    const opusNode = {
+      options: { playback: { voice: { outputFormat: 'opus' } } }
+    } as unknown as Parameters<typeof canPassthroughWebmOpus>[0]['nodelink']
+
+    assert.equal(
+      canPassthroughWebmOpus({ ...baseCtx, nodelink: pcmNode }),
+      false
+    )
+    assert.equal(
+      canPassthroughWebmOpus({ ...baseCtx, nodelink: opusNode }),
+      true
+    )
+  })
+
+  it('SessionManager.clearSessions() clears resumable timeout timers', () => {
+    const sm = new SessionManager(
+      {} as unknown as ConstructorParameters<typeof SessionManager>[0],
+      null
+    )
+    let fired = false
+    const timer = setTimeout(() => {
+      fired = true
+    }, 50)
+    sm.resumableSessions.set('sess-1', {
+      id: 'sess-1',
+      timeoutFuture: timer
+    } as unknown as Parameters<typeof sm.resumableSessions.set>[1])
+
+    sm.clearSessions()
+    assert.equal(sm.resumableCount, 0)
+    assert.equal(fired, false)
+  })
+
+  it('FluxerVoiceTransport absorbs transient InvalidState captureFrame errors and escalates when sustained', async () => {
+    const transport = new FluxerVoiceTransport()
+    let cleared = 0
+    let failCount = 2
+    const internal = transport as unknown as {
+      state: VoiceTransportState
+      lk: { AudioFrame: new (...args: unknown[]) => unknown }
+      audioSource: {
+        captureFrame: () => Promise<void>
+        clearQueue: () => void
+      }
+      pushPcmFrame: (
+        frame: Int16Array,
+        sampleRate: number,
+        channels: number
+      ) => Promise<void>
+    }
+    internal.state = {
+      status: 'connected',
+      ping: 10,
+      connected: true,
+      room: 'r1'
+    }
+    internal.lk = { AudioFrame: class {} }
+    internal.audioSource = {
+      async captureFrame() {
+        if (failCount > 0) {
+          failCount--
+          throw new Error(
+            'an RtcError occurred: InvalidState - failed to capture frame'
+          )
+        }
+      },
+      clearQueue() {
+        cleared++
+      }
+    }
+
+    const frame = new Int16Array(1920)
+    await internal.pushPcmFrame(frame, 48000, 2)
+    await internal.pushPcmFrame(frame, 48000, 2)
+    await internal.pushPcmFrame(frame, 48000, 2)
+    assert.equal(cleared, 2)
+
+    // Sustained failure (25 consecutive frames) escalates cleanly.
+    failCount = 30
+    let escalated: Error | null = null
+    for (let i = 0; i < 25; i++) {
+      try {
+        await internal.pushPcmFrame(frame, 48000, 2)
+      } catch (err) {
+        escalated = err as Error
+        break
+      }
+    }
+    assert.ok(escalated?.message.includes('InvalidState'))
+  })
+
+  it('gapless play() returns previous stream instead of new resource', () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043950',
+        userId: '1489002100000043951',
+        transport: 'mock'
+      },
+      mock
+    )
+    const oldStream = new PassThrough()
+    const newStream = new PassThrough()
+    const oldRes = {
+      pcmStream: oldStream,
+      stream: oldStream,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        oldStream.destroy()
+      }
+    }
+    const newRes = {
+      pcmStream: newStream,
+      stream: newStream,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        newStream.destroy()
+      }
+    }
+
+    assert.equal(conn.play(oldRes), null)
+    const returned = conn.play(newRes)
+    assert.equal(returned, oldRes)
+    assert.notEqual(returned, newRes)
+    returned?.destroy()
+    assert.equal(oldStream.destroyed, true)
+    assert.equal(newStream.destroyed, false)
+    conn.destroy()
+  })
+
+  it('empty 0-byte stream ends in idle/finished and never gets stuck in playing', async () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043960',
+        userId: '1489002100000043961',
+        transport: 'mock'
+      },
+      mock
+    )
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043962'
+    })
+    conn.voiceServerUpdate({ endpoint: 'wss://voice.local', token: 'tok-1' })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+
+    const empty = new PassThrough()
+    conn.play({
+      pcmStream: empty,
+      stream: empty,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        empty.destroy()
+      }
+    })
+    empty.end()
+    await waitMs(40)
+
+    assert.deepEqual(conn.playerState, { status: 'idle', reason: 'finished' })
+    conn.unpause('requested')
+    assert.deepEqual(conn.playerState, { status: 'idle', reason: 'finished' })
+    conn.destroy()
+  })
+
+  it('FramePacer backpressure signals false without dropping frames at maxBufferedFrames', () => {
+    const pacer = new FramePacer({
+      maxBufferedFrames: 5,
+      onFrame: async () => true
+    })
+    const results: boolean[] = []
+    for (let i = 0; i < 8; i++) {
+      results.push(pacer.enqueue(new Int16Array(1920)))
+    }
+    assert.equal(results[3], true)
+    assert.equal(results[4], false)
+    assert.equal(pacer.stats.framesDropped, 0)
+    assert.equal(pacer.queuedCount, 8)
+  })
+
+  it('FluxerVoiceTransport.setMute(true) handles closed audioSource without throwing and pushPcmFrame returns false when disconnected', async () => {
+    const transport = new FluxerVoiceTransport()
+    const internal = transport as unknown as {
+      audioSource: { clearQueue: () => void }
+    }
+    internal.audioSource = {
+      clearQueue() {
+        throw new Error('source closed')
+      }
+    }
+    await transport.setMute(true)
+    const sent = await transport.pushPcmFrame(new Int16Array(1920), 48000, 2)
+    assert.equal(sent, false)
+  })
+
+  it('assertPublicHttpUrl blocks loopback, link-local metadata, private, and IPv6 local targets', async () => {
+    const blocked = [
+      'http://127.0.0.1:13999/version',
+      'http://localhost:3000/v4/info',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/secret',
+      'http://192.168.1.1/admin',
+      'http://[::1]:3000/',
+      'http://[::ffff:127.0.0.1]/',
+      'file:///etc/passwd'
+    ]
+    for (const url of blocked) {
+      await assert.rejects(() => assertPublicHttpUrl(url))
+    }
+  })
+
+  it('WaveMuxVoiceConnection Opus fallback attaches error listener on encodedStream', () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043970',
+        userId: '1489002100000043971',
+        transport: 'mock'
+      },
+      mock
+    )
+    const encoded = new PassThrough()
+    conn.play({
+      stream: encoded,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        encoded.destroy()
+      }
+    })
+    assert.ok(encoded.listenerCount('error') >= 1)
+    conn.destroy()
+    assert.equal(encoded.listenerCount('error'), 0)
   })
 })

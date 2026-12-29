@@ -97,7 +97,9 @@ export default class SessionManager {
           return
         }
 
-        this.socket?.send(data)
+        try {
+          this.socket?.send(data)
+        } catch {}
       }
     }
 
@@ -300,6 +302,12 @@ export default class SessionManager {
    * Clears all active and resumable sessions from memory.
    */
   public clearSessions(): void {
+    for (const session of this.resumableSessions.values()) {
+      if (session.timeoutFuture) {
+        clearTimeout(session.timeoutFuture)
+        session.timeoutFuture = null
+      }
+    }
     this.activeSessions.clear()
     this.resumableSessions.clear()
   }

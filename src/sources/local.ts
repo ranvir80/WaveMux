@@ -481,11 +481,13 @@ export default class LocalSource implements SourceInstance {
 
     if (extension === 'mp3') {
       const fileDescriptor = fs.openSync(filePath, 'r')
-      const skipBytes = this.detectId3v2Size(fileDescriptor)
       const buffer = Buffer.alloc(4096)
-
-      fs.readSync(fileDescriptor, buffer, 0, buffer.length, skipBytes)
-      fs.closeSync(fileDescriptor)
+      try {
+        const skipBytes = this.detectId3v2Size(fileDescriptor)
+        fs.readSync(fileDescriptor, buffer, 0, buffer.length, skipBytes)
+      } finally {
+        fs.closeSync(fileDescriptor)
+      }
 
       const header = this.parseMp3Header(buffer)
       info.bitrateKbps = header?.bitrateKbps ?? 'unknown'

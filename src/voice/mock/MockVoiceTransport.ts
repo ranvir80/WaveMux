@@ -83,12 +83,13 @@ export class MockVoiceTransport implements VoiceTransport {
     frame: Int16Array,
     _sampleRate: number,
     _channels: number
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!this.state.connected) {
       throw new Error('MockVoiceTransport is not connected.')
     }
     this.framesReceived++
     this.samplesReceived += frame.length
+    return true
   }
 
   async setMute(muted: boolean): Promise<void> {

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { Readable } from 'node:stream'
+import { EndReasons } from '../constants.ts'
 import { Decoder as OpusDecoder } from '../playback/opus/Opus.ts'
 import { logger } from '../utils.ts'
 import {
@@ -53,12 +54,16 @@ export class WaveMuxVoiceConnection
   private readonly framer = new PcmFrameFramer()
   private readonly pacer: FramePacer
   private streamSource: Readable | null = null
+  private opusSourceStream: Readable | null = null
   private opusFallbackDecoder: OpusDecoder | null = null
   private readonly unbinders: Array<() => void> = []
   private connectEpoch = 0
   private playEpoch = 0
+  private pendingPlayEmit = false
+  private inputEnded = false
+  private transportErrorEpoch = -1
   private sourcePausedForBackpressure = false
-  private pendingConnectCallbacks = new Map<number, Array<() => void>>()
+  private pendingConnectCallbacks: Array<() => void> = []
   private destroyed = false
 
   private readonly onDataHandler = (chunk: Buffer): void => {
@@ -78,7 +83,12 @@ export class WaveMuxVoiceConnection
   }
 
   private readonly onEndHandler = (): void => {
-    if (this.destroyed) return
+    if (this.destroyed || this.inputEnded) return
+    this.inputEnded = true
+    if (this.streamSource) {
+      this.streamSource.off('end', this.onEndHandler)
+      this.streamSource.off('close', this.onEndHandler)
+    }
     const tail = this.framer.flush(true)
     if (tail) this.pacer.enqueue(tail)
     logger(
@@ -96,7 +106,7 @@ export class WaveMuxVoiceConnection
       'Voice',
       `Audio stream error for guild ${this.guildId}: ${err.message}`
     )
-    this.stop('stream_error')
+    this.stop(EndReasons.LOAD_FAILED)
   }
 
   constructor(options: VoiceConnectionOptions, transport: VoiceTransport) {
@@ -125,8 +135,15 @@ export class WaveMuxVoiceConnection
       },
       onDrain: () => {
         this.syncStats()
-        if (!this.destroyed && this.playerState.status !== 'idle') {
-          this.setPlayerState({ status: 'idle', reason: 'ended' })
+        const hadPendingPlay = this.pendingPlayEmit
+        this.pendingPlayEmit = false
+        this.detachStreamSource()
+        this.audioStream = null
+        if (
+          !this.destroyed &&
+          (this.playerState.status !== 'idle' || hadPendingPlay)
+        ) {
+          this.setPlayerState({ status: 'idle', reason: EndReasons.FINISHED })
         }
       },
       onLowWater: () => {
@@ -224,9 +241,7 @@ export class WaveMuxVoiceConnection
 
     const epoch = ++this.connectEpoch
     if (callback) {
-      const list = this.pendingConnectCallbacks.get(epoch) ?? []
-      list.push(callback)
-      this.pendingConnectCallbacks.set(epoch, list)
+      this.pendingConnectCallbacks.push(callback)
     }
 
     const creds: VoiceCredentials = {
@@ -249,16 +264,15 @@ export class WaveMuxVoiceConnection
     void promise
       .then(() => {
         if (this.destroyed || epoch !== this.connectEpoch) {
-          this.pendingConnectCallbacks.delete(epoch)
           return
         }
-        const callbacks = this.pendingConnectCallbacks.get(epoch) ?? []
-        this.pendingConnectCallbacks.delete(epoch)
+        const callbacks = this.pendingConnectCallbacks.splice(0)
         for (const cb of callbacks) cb()
       })
       .catch((err: unknown) => {
-        this.pendingConnectCallbacks.delete(epoch)
         if (this.destroyed || epoch !== this.connectEpoch) return
+        this.pendingConnectCallbacks.length = 0
+        if (this.transportErrorEpoch === epoch) return
         this.emit('error', err instanceof Error ? err : new Error(String(err)))
       })
   }
@@ -266,10 +280,14 @@ export class WaveMuxVoiceConnection
   play(resource: unknown): VoiceAudioStream | null {
     if (this.destroyed || !resource || typeof resource !== 'object') return null
 
+    const previousStream = this.audioStream
     const playEpoch = ++this.playEpoch
+    this.inputEnded = false
+    this.pendingPlayEmit = false
     this.detachStreamSource()
     this.framer.reset()
     this.pacer.stop(true)
+    this.transport.clearQueue?.()
     this.sourcePausedForBackpressure = false
 
     const candidate = resource as VoiceAudioStream
@@ -289,10 +307,13 @@ export class WaveMuxVoiceConnection
           channels: PCM_CHANNELS
         })
         decoder.on('error', this.onStreamErrorHandler)
+        encodedStream.once('error', this.onStreamErrorHandler)
+        this.opusSourceStream = encodedStream
         this.opusFallbackDecoder = decoder
         encodedStream.pipe(decoder)
         input = decoder
       } catch (err) {
+        this.audioStream = null
         this.emit(
           'error',
           err instanceof Error
@@ -301,13 +322,14 @@ export class WaveMuxVoiceConnection
                 `Failed to decode Opus stream for LiveKit egress: ${String(err)}`
               )
         )
-        return null
+        return previousStream
       }
     }
 
     if (!input) {
-      this.setPlayerState({ status: 'idle', reason: 'no_stream' })
-      return candidate
+      this.audioStream = null
+      this.setPlayerState({ status: 'idle', reason: EndReasons.LOAD_FAILED })
+      return previousStream
     }
 
     this.streamSource = input
@@ -316,29 +338,40 @@ export class WaveMuxVoiceConnection
     input.once('close', this.onEndHandler)
     input.once('error', this.onStreamErrorHandler)
 
+    this.pendingPlayEmit = true
     this.pacer.start()
-    // Emit 'playing' asynchronously so callers attaching waitEvent('playerStateChange')
-    // on the line right after play() always receive the transition.
+    // Emit 'playing' asynchronously with reason 'requested' to match player._onPlay()
+    // expectations (TrackStartEvent, fading, paused-on-start, and waitEvent ordering).
     setImmediate(() => {
       if (this.destroyed || playEpoch !== this.playEpoch) return
+      if (!this.pendingPlayEmit || this.inputEnded) return
       if (this.audioStream !== candidate) return
-      this.setPlayerState({ status: 'playing', reason: 'started' })
+      this.pendingPlayEmit = false
+      this.setPlayerState({ status: 'playing', reason: 'requested' })
     })
-    return candidate
+    return previousStream
   }
 
   cancelPlaybackTimers(): void {
     this.pacer.stop(false)
   }
 
-  stop(reason = 'requested'): void {
+  stop(reason: string = EndReasons.STOPPED): void {
     this.playEpoch++
     this.pacer.stop(true)
+    this.transport.clearQueue?.()
     this.framer.reset()
     this.detachStreamSource()
     this.audioStream = null
     this.syncStats()
-    if (this.playerState.status !== 'idle') {
+    const isTerminalReason =
+      reason === EndReasons.STOPPED ||
+      reason === EndReasons.FINISHED ||
+      reason === EndReasons.LOAD_FAILED
+    if (
+      this.playerState.status !== 'idle' ||
+      (isTerminalReason && this.playerState.reason !== reason)
+    ) {
       this.setPlayerState({ status: 'idle', reason })
     }
   }
@@ -380,7 +413,7 @@ export class WaveMuxVoiceConnection
     if (this.destroyed) return
     this.destroyed = true
     this.connectEpoch++
-    this.pendingConnectCallbacks.clear()
+    this.pendingConnectCallbacks.length = 0
     this.stop('destroyed')
     this.ssrcs.clear()
     for (const unbind of this.unbinders.splice(0)) {
@@ -402,10 +435,16 @@ export class WaveMuxVoiceConnection
       this.streamSource.resume()
       this.streamSource = null
     }
+    if (this.opusSourceStream) {
+      this.opusSourceStream.off('error', this.onStreamErrorHandler)
+      if (this.opusFallbackDecoder) {
+        this.opusSourceStream.unpipe?.(this.opusFallbackDecoder)
+      }
+      this.opusSourceStream = null
+    }
     if (this.opusFallbackDecoder) {
       try {
         this.opusFallbackDecoder.off('error', this.onStreamErrorHandler)
-        this.audioStream?.stream?.unpipe?.(this.opusFallbackDecoder)
         this.opusFallbackDecoder.destroy()
       } catch {}
       this.opusFallbackDecoder = null
@@ -429,10 +468,15 @@ export class WaveMuxVoiceConnection
       status: next.status,
       reason: next.reason
     }
-    if (prev.status !== next.status) {
+    const forceCircuitBreaker =
+      next.status === 'disconnected' &&
+      next.reason === 'reconnect_circuit_breaker' &&
+      prev.reason !== next.reason
+    if (prev.status !== next.status || forceCircuitBreaker) {
       this.emit('stateChange', prev, this.connState)
     }
     if (error) {
+      this.transportErrorEpoch = this.connectEpoch
       this.emit('error', error)
     }
   }
@@ -440,6 +484,7 @@ export class WaveMuxVoiceConnection
   private setPlayerState(next: VoicePlayerState): void {
     const prev = this.playerState
     this.playerState = next
+    if (this.destroyed) return
     if (prev.status !== next.status || prev.reason !== next.reason) {
       this.emit('playerStateChange', prev, next)
     }

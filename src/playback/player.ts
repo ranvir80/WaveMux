@@ -1,12 +1,6 @@
 import type { Readable } from 'node:stream'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import {
-  createVoiceConnection,
-  type VoiceAudioStream,
-  type VoiceConnectionState,
-  type VoicePlayerState
-} from '../voice/index.ts'
 import { EndReasons, GatewayEvents } from '../constants.ts'
 import {
   activeLyricsIndices,
@@ -48,6 +42,12 @@ import type {
 } from '../typings/playback/player.types.ts'
 import type { TrackUrlResult } from '../typings/sources/source.types.ts'
 import { logger } from '../utils.ts'
+import {
+  createVoiceConnection,
+  type VoiceAudioStream,
+  type VoiceConnectionState,
+  type VoicePlayerState
+} from '../voice/index.ts'
 import { latestIcyMetadata } from './icyMetadata.ts'
 import {
   type AnalysisJobPriority,
@@ -508,7 +508,8 @@ export class Player {
     if (
       this.destroying ||
       this._isVoiceReady() ||
-      this.connStatus === 'connecting'
+      this.connStatus === 'connecting' ||
+      this.connStatus === 'reconnecting'
     ) {
       return
     }
@@ -590,12 +591,11 @@ export class Player {
           return
         }
 
-        const playerReason = this.connection?.playerState?.reason
-        if (playerReason === 'reconnecting') {
+        if (this.connStatus === 'reconnecting') {
           logger(
             'warn',
             'Player',
-            `Voice connection error for guild ${this.guildId} is a recoverable reconnection (playerState.reason=${playerReason}). Deferring to library.`
+            `Voice connection error for guild ${this.guildId} occurred while reconnecting. Deferring to transport.`
           )
           return
         }
@@ -638,7 +638,11 @@ export class Player {
 
   private _syncVoiceReceive(): void {
     this.connection?.setReceiveEnabled?.(
-      Boolean(this.nodelink.voiceRelay || this.duckingController)
+      Boolean(
+        this.nodelink.options?.playback?.voice?.receiveEnabled ||
+          this.nodelink.voiceRelay ||
+          this.duckingController
+      )
     )
   }
 
@@ -708,7 +712,10 @@ export class Player {
       )
       this.emitEvent(GatewayEvents.PLAYER_CONNECTED, {
         guildId: this.guildId,
-        voice: structuredClone(this.voice)
+        voice: {
+          ...structuredClone(this.voice),
+          token: this.voice.token ? '[REDACTED]' : null
+        }
       })
       /* INFO: The connect callback can already have started the packet timer. */
       if (
@@ -731,7 +738,10 @@ export class Player {
           `Preserved paused state on reconnection for guild ${this.guildId}`
         )
       }
-    } else if (state.status === 'connecting') {
+    } else if (
+      state.status === 'connecting' ||
+      state.status === 'reconnecting'
+    ) {
       if (previousStatus !== 'disconnected' || this.connection?.audioStream) {
         logger(
           'info',
@@ -740,7 +750,10 @@ export class Player {
         )
         this.emitEvent(GatewayEvents.PLAYER_RECONNECTING, {
           guildId: this.guildId,
-          voice: structuredClone(this.voice)
+          voice: {
+            ...structuredClone(this.voice),
+            token: this.voice.token ? '[REDACTED]' : null
+          }
         })
       }
     } else if (state.status === 'disconnected') {
@@ -973,7 +986,10 @@ export class Player {
       )
       this.emitEvent(GatewayEvents.PLAYER_RECONNECTING, {
         guildId: this.guildId,
-        voice: structuredClone(this.voice)
+        voice: {
+          ...structuredClone(this.voice),
+          token: this.voice.token ? '[REDACTED]' : null
+        }
       })
     }
   }
@@ -3194,10 +3210,9 @@ export class Player {
 
     if (!this.connection || !this._isVoiceReady()) {
       this._onError(
-        new Error(
-          `Voice connection timed out for guild ${this.guildId}.`,
-          { cause: 'VOICE_CONNECTION_TIMEOUT' }
-        )
+        new Error(`Voice connection timed out for guild ${this.guildId}.`, {
+          cause: 'VOICE_CONNECTION_TIMEOUT'
+        })
       )
 
       return false

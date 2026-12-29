@@ -109,25 +109,31 @@ export class UpdateManager {
   }
 
   public async acquireLock(): Promise<boolean> {
-    if (await this.isLocked()) {
-      return false
-    }
     const lockPath = path.join(this.root, UPDATER_PATHS.lock)
-    try {
-      await writeFile(
-        lockPath,
-        JSON.stringify({ pid: process.pid, timestamp: Date.now() }),
-        'utf8'
-      )
-      return true
-    } catch (error) {
-      logger(
-        'warn',
-        'UpdateManager',
-        `Failed to write lockfile: ${error instanceof Error ? error.message : String(error)}`
-      )
-      return false
+    await mkdir(path.dirname(lockPath), { recursive: true })
+    const payload = JSON.stringify({ pid: process.pid, timestamp: Date.now() })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // Atomic O_CREAT | O_EXCL prevents TOCTOU race between concurrent updaters.
+        await writeFile(lockPath, payload, { encoding: 'utf8', flag: 'wx' })
+        return true
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'EEXIST') {
+          logger(
+            'warn',
+            'UpdateManager',
+            `Failed to write lockfile: ${error instanceof Error ? error.message : String(error)}`
+          )
+          return false
+        }
+        // isLocked() removes stale lockfiles before the second atomic attempt.
+        if (await this.isLocked()) {
+          return false
+        }
+      }
     }
+    return false
   }
 
   public async releaseLock(): Promise<void> {

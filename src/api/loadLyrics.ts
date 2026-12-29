@@ -227,8 +227,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Lyrics runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -307,8 +306,7 @@ async function handler(
       500,
       'Internal Server Error',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

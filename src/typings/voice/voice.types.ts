@@ -1,7 +1,7 @@
 import type { Buffer } from 'node:buffer'
 import type { Readable } from 'node:stream'
-import type { VoiceConnection } from '../../voice/types.ts'
 import type { Decoder as OpusDecoder } from '../../playback/opus/Opus.ts'
+import type { VoiceConnection } from '../../voice/types.ts'
 
 /**
  * Resolved voice format information.

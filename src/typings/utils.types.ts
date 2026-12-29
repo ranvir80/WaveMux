@@ -109,6 +109,8 @@ export interface HttpRequestOptions {
   maxRedirects?: number
   /** Validates a redirect target before following it. Returning false aborts the redirect. */
   shouldFollowRedirect?: (nextUrl: URL, currentUrl: URL) => boolean
+  /** Disables automatic redirect following so callers can perform async per-hop validation. */
+  disableRedirects?: boolean
   /** Local interface address to bind to. */
   localAddress?: string
   /** Custom HTTP agent override. */

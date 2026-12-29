@@ -647,7 +647,7 @@ export const config: NodelinkConfig = {
     },
 
     gaana: {
-      enabled: true,
+      enabled: false,
       streamQuality: 'high',
       playlistLoadLimit: 100,
       albumLoadLimit: 100,
@@ -667,7 +667,7 @@ export const config: NodelinkConfig = {
     },
 
     yandexmusic: {
-      enabled: true,
+      enabled: false,
       accessToken: '',
       allowUnavailable: false,
       allowExplicit: true,
@@ -722,7 +722,7 @@ export const config: NodelinkConfig = {
     },
 
     songlink: {
-      enabled: true,
+      enabled: false,
       apiKey: '',
       userCountry: 'US',
       songIfSingle: true,
@@ -753,7 +753,7 @@ export const config: NodelinkConfig = {
     },
 
     flowery: {
-      enabled: true,
+      enabled: false,
       voice: 'Salli',
       translate: false,
       silence: 0,
@@ -762,7 +762,7 @@ export const config: NodelinkConfig = {
     },
 
     lazypytts: {
-      enabled: true,
+      enabled: false,
       service: 'Cerence',
       voice: 'Luciana',
       maxTextLength: 3000,
@@ -805,19 +805,19 @@ export const config: NodelinkConfig = {
     },
 
     pandora: {
-      enabled: true,
+      enabled: false,
       csrfToken: '',
       remoteTokenUrl: 'https://nodelink.1lucas1apk.com.br/pandora/gettoken'
     },
 
     amazonmusic: {
-      enabled: true,
+      enabled: false,
       playlistLoadLimit: 0,
       albumLoadLimit: 0
     },
 
     bluesky: {
-      enabled: true,
+      enabled: false,
       maxSearchResults: 10
     },
 
@@ -827,15 +827,15 @@ export const config: NodelinkConfig = {
     },
 
     rss: {
-      enabled: true
+      enabled: false
     },
 
     mixcloud: {
-      enabled: true
+      enabled: false
     },
 
     audiomack: {
-      enabled: true
+      enabled: false
     },
 
     bandcamp: {
@@ -843,7 +843,7 @@ export const config: NodelinkConfig = {
     },
 
     newgrounds: {
-      enabled: true
+      enabled: false
     },
 
     soundcloud: {
@@ -852,29 +852,29 @@ export const config: NodelinkConfig = {
     },
 
     local: {
-      enabled: true,
+      enabled: false,
       basePath: './local-music/'
     },
 
     vimeo: {
-      enabled: true
+      enabled: false
     },
 
     iheartradio: {
-      enabled: true
+      enabled: false
     },
 
     telegram: {
-      enabled: true
+      enabled: false
     },
 
     shazam: {
-      enabled: true,
+      enabled: false,
       allowExplicit: true
     },
 
     bilibili: {
-      enabled: true,
+      enabled: false,
       sessdata: '',
       network: {
         proxy: {
@@ -886,24 +886,24 @@ export const config: NodelinkConfig = {
     },
 
     genius: {
-      enabled: true
+      enabled: false
     },
 
     pinterest: {
-      enabled: true
+      enabled: false
     },
 
     'google-tts': {
-      enabled: true,
+      enabled: false,
       language: 'en-US'
     },
 
     instagram: {
-      enabled: true
+      enabled: false
     },
 
     kwai: {
-      enabled: true
+      enabled: false
     },
 
     twitch: {
@@ -911,53 +911,53 @@ export const config: NodelinkConfig = {
     },
 
     chzzk: {
-      enabled: true
+      enabled: false
     },
 
     zingmp3: {
-      enabled: true
+      enabled: false
     },
 
     qqmusic: {
-      enabled: true
+      enabled: false
     },
 
     nicovideo: {
-      enabled: true
+      enabled: false
     },
 
     reddit: {
-      enabled: true
+      enabled: false
     },
 
     tumblr: {
-      enabled: true
+      enabled: false
     },
 
     twitter: {
-      enabled: true
+      enabled: false
     },
 
     lastfm: {
-      enabled: true,
+      enabled: false,
       apiKey: ''
     },
 
     netease: {
-      enabled: true
+      enabled: false
     },
 
     letrasmus: {
-      enabled: true
+      enabled: false
     },
 
     googledrive: {
-      enabled: true,
+      enabled: false,
       cookies: ''
     },
 
     tiktok: {
-      enabled: true
+      enabled: false
     }
   },
 

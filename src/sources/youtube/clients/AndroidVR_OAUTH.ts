@@ -92,7 +92,7 @@ export default class AndroidVR_OAUTH extends BaseClient {
   override requiresOAuth(): boolean {
     return true
   }
-  
+
   /**
    * Returns player parameters for ANDROID_VR playback.
    *

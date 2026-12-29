@@ -721,11 +721,11 @@ export default class DeezerSource implements SourceVariantHandler {
           download: { mode: 'window', maxDurationMs: 5000, maxBytes: 131072 },
           minBytes: 8192,
           validFormats: [
-          { container: 'MP3', codec: 'MP3' },
-          { container: 'WebM', codec: 'Opus' },
-          { container: 'MP4', codec: 'AAC' },
-          { container: 'FLAC', codec: 'FLAC' }
-        ]
+            { container: 'MP3', codec: 'MP3' },
+            { container: 'WebM', codec: 'Opus' },
+            { container: 'MP4', codec: 'AAC' },
+            { container: 'FLAC', codec: 'FLAC' }
+          ]
         }
       },
       matrix: {

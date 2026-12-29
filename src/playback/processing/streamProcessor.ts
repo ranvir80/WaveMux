@@ -2899,8 +2899,7 @@ class StreamAudioResource extends BaseAudioResource {
       processingMode
     )
 
-    const outputFormat =
-      nodelink.options.playback.voice?.outputFormat ?? 'pcm'
+    const outputFormat = nodelink.options.playback.voice?.outputFormat ?? 'pcm'
 
     const streams: Transform[] = [pcmStream]
     if (processingMode === 'protected') {

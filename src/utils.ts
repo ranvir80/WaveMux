@@ -15,9 +15,9 @@ import zlib from 'node:zlib'
 import packageJson from '../package.json' with { type: 'json' }
 import {
   DEFAULT_MAX_REDIRECTS,
-  SNOWFLAKE_ID_REGEX,
   REDIRECT_STATUS_CODES,
-  SEMVER_PATTERN
+  SEMVER_PATTERN,
+  SNOWFLAKE_ID_REGEX
 } from './constants.ts'
 import type CredentialManager from './managers/credentialManager.ts'
 import type {
@@ -1816,15 +1816,15 @@ function prepareRequestPayload(
   }
 
   const { body, method = 'GET', disableBodyCompression } = options
-  
+
   if (body == null || method === 'GET' || method === 'HEAD') return
   if (body instanceof Uint8Array) return Buffer.from(body)
 
   headers['content-type'] ??= 'application/json'
-  
+
   const payload = typeof body === 'string' ? body : JSON.stringify(body)
   if (disableBodyCompression) return Buffer.from(payload)
-  
+
   headers['content-encoding'] = 'gzip'
   return gzipAsync(payload)
 }
@@ -1940,6 +1940,7 @@ async function _internalHttp1Request(
         : locationHeader
 
       if (
+        !options.disableRedirects &&
         REDIRECT_STATUS_CODES.includes(
           responseStatus as (typeof REDIRECT_STATUS_CODES)[number]
         ) &&
@@ -2287,7 +2288,7 @@ async function makeRequest(
     'user-agent': 'Mozilla/5.0 (Node.js Http2Client)',
     dnt: '1'
   }
-  
+
   const payloadBuffer = await prepareRequestPayload(options, requestHeaders)
   signal?.throwIfAborted()
 
@@ -2476,6 +2477,7 @@ async function makeRequest(
             : locationHeader
 
           if (
+            !options.disableRedirects &&
             REDIRECT_STATUS_CODES.includes(
               (statusCode ?? 0) as (typeof REDIRECT_STATUS_CODES)[number]
             ) &&
@@ -3630,8 +3632,8 @@ export {
   parseSemver,
   sendErrorResponse,
   sendResponse,
-  validateProperty,
   timingSafeEqualString,
-  verifySnowflakeID,
-  verifyMethod
+  validateProperty,
+  verifyMethod,
+  verifySnowflakeID
 }

@@ -4,12 +4,12 @@
 
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
-import type { VoiceAudioStream } from '../../voice/types.ts'
 import type { PlayerTrack } from '../../typings/playback/player.types.ts'
 import type {
   AudioMixerConfig,
   MixLayer
 } from '../../typings/playback/processing.types.ts'
+import type { VoiceAudioStream } from '../../voice/types.ts'
 import { RingBuffer } from '../structs/RingBuffer.ts'
 
 interface ExtendedVoiceStream extends VoiceAudioStream {

@@ -1041,8 +1041,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Load stream runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -1918,8 +1917,7 @@ async function handler(
           loudnessNormalizer: runtime.options.playback.audio?.loudnessNormalizer
         },
         input.volume / 100,
-        null,
-        true
+        null
       )) as StreamingAudioResource | { exception: { message: string } }
 
       if (clientClosed) {

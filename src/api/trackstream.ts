@@ -202,8 +202,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Track stream runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -229,8 +228,7 @@ async function handler(
       400,
       'Bad Request',
       'itag parameter must be a valid number.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }

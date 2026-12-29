@@ -46,7 +46,6 @@ const _getLib = (): OpusLibrary => {
     { name: primary, pick: (m) => m['OpusEncoder'] },
     // biome-ignore lint: TypeScript requires bracket access for index signatures
     { name: 'toddy-mediaplex', pick: (m) => m['OpusEncoder'] },
-    // biome-ignore lint: TypeScript requires bracket access for index signatures
     { name: 'opusscript', pick: (m) => m }
   ]
 

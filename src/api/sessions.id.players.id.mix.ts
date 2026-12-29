@@ -389,8 +389,7 @@ async function handleCreateMix(
       400,
       'Bad Request',
       'Invalid parameters',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -457,8 +456,7 @@ async function handleCreateMix(
       500,
       errorMessage,
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }
@@ -509,8 +507,7 @@ async function handleGetMixes(
       500,
       errorMessage,
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }
@@ -544,8 +541,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Mix collection runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -558,8 +554,7 @@ async function handler(
       400,
       'Bad Request',
       'Invalid path parameters',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }

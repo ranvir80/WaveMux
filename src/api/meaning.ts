@@ -253,8 +253,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Meaning runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -268,8 +267,7 @@ async function handler(
       400,
       'missing encodedTrack parameter',
       MISSING_ENCODED_TRACK_MESSAGE,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -289,8 +287,7 @@ async function handler(
       400,
       'invalid encodedTrack',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -328,8 +325,7 @@ async function handler(
         503,
         'meaning sources unavailable',
         'Meaning sources are not available.',
-        parsedUrl.pathname,
-        true
+        parsedUrl.pathname
       )
       return
     }
@@ -341,8 +337,7 @@ async function handler(
         500,
         'failed to load meaning',
         meaning.data.message ?? 'Failed to load meaning',
-        parsedUrl.pathname,
-        true
+        parsedUrl.pathname
       )
       return
     }
@@ -358,8 +353,7 @@ async function handler(
       500,
       'failed to load meaning',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

@@ -171,8 +171,7 @@ async function handler(
       500,
       'Internal Server Error',
       'Session runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -185,8 +184,7 @@ async function handler(
       400,
       'Bad Request',
       'Session identifier is required.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }

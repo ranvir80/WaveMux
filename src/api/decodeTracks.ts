@@ -86,8 +86,7 @@ function handler(
       400,
       'Invalid request',
       INVALID_ENCODED_TRACKS_MESSAGE,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }
@@ -111,8 +110,7 @@ function handler(
       500,
       'Failed to decode track',
       errorMessage,
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
   }
 }

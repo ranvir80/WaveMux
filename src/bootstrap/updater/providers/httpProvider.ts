@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { stat, unlink } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type {
@@ -207,9 +207,22 @@ export class HttpProvider implements UpdateProvider {
       const fileStat = await stat(destination)
       const sha256 = hash.digest('hex')
 
-      if (manifest.sha256 && manifest.sha256 !== sha256) {
-        throw new Error(
-          `SHA-256 mismatch: expected ${manifest.sha256}, got ${sha256}`
+      if (manifest.sha256) {
+        const expected = Buffer.from(manifest.sha256.toLowerCase(), 'utf8')
+        const actual = Buffer.from(sha256.toLowerCase(), 'utf8')
+        if (
+          expected.length !== actual.length ||
+          !timingSafeEqual(expected, actual)
+        ) {
+          throw new Error(
+            `SHA-256 mismatch: expected ${manifest.sha256}, got ${sha256}`
+          )
+        }
+      } else {
+        logger(
+          'warn',
+          'HttpProvider',
+          'Update manifest omitted sha256 checksum; verify release integrity.'
         )
       }
 
@@ -218,6 +231,9 @@ export class HttpProvider implements UpdateProvider {
         sha256,
         size: fileStat.size
       }
+    } catch (error) {
+      await unlink(destination).catch(() => {})
+      throw error
     } finally {
       clearTimeout(timer)
     }

@@ -39,7 +39,12 @@ export default class ConfigValidationManager {
           password: { type: 'string', min: 1 },
           useBunServer: { type: 'boolean', default: true, optional: true },
           cors: { type: 'boolean', default: false, optional: true },
-          maxBodySize: { type: 'number', integer: true, min: 1, optional: true },
+          maxBodySize: {
+            type: 'number',
+            integer: true,
+            min: 1,
+            optional: true
+          },
           bodyTimeout: { type: 'number', integer: true, optional: true },
           headersTimeout: { type: 'number', integer: true, optional: true },
           keepAliveTimeout: { type: 'number', integer: true, optional: true },
@@ -160,6 +165,8 @@ export default class ConfigValidationManager {
         optional: true,
         props: {
           enabled: { type: 'boolean', default: true },
+          trustProxy: { type: 'boolean', optional: true },
+          trustedProxies: { type: 'array', items: 'string', optional: true },
           guild: { type: 'object', optional: true },
           session: { type: 'object', optional: true },
           ip: { type: 'object', optional: true }

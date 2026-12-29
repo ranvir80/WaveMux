@@ -1,3 +1,6 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { NodelinkConfig } from '../typings/config/config.types.ts'
 import type {
   CredentialEntry,
@@ -5,8 +8,31 @@ import type {
 } from '../typings/modules/credential.types.ts'
 import BaseCacheManager from './baseCacheManager.ts'
 
-const CREDENTIALS_SALT = 'nodelink-salt'
+const CREDENTIALS_SALT_PATH = './.cache/credentials.salt'
 const CREDENTIALS_VERSION = 1
+
+function resolveCredentialsSalt(diskEnabled: boolean): string {
+  const envSalt = process.env.WAVEMUX_CREDENTIALS_SALT?.trim()
+  if (envSalt) return envSalt
+  if (!diskEnabled) return crypto.randomBytes(32).toString('hex')
+
+  const resolvedPath = path.resolve(process.cwd(), CREDENTIALS_SALT_PATH)
+  try {
+    const existing = fs.readFileSync(resolvedPath, 'utf8').trim()
+    if (existing.length >= 16) return existing
+  } catch {
+    // Missing or unreadable salt file: generate a fresh per-install random salt.
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex')
+  try {
+    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
+    fs.writeFileSync(resolvedPath, generated, { encoding: 'utf8', mode: 0o600 })
+  } catch {
+    // Fall back to process-scoped random salt when cache dir is read-only.
+  }
+  return generated
+}
 const DEFAULT_SAVE_DELAY_MS = 1000
 const DEFAULT_CREDENTIALS_PATH = './.cache/credentials.bin'
 const DEFAULT_CLEANUP_INTERVAL_MS = 60 * 1000
@@ -40,16 +66,17 @@ export default class CredentialManager extends BaseCacheManager<unknown> {
    */
   constructor(nodelink: CredentialManagerContext) {
     const password = CredentialManager._resolvePassword(nodelink.options)
+    const diskCacheEnabled = nodelink.options.cache?.diskEnabled ?? true
 
     super({
       name: 'Credentials',
       passwordHashKey: password,
-      salt: CREDENTIALS_SALT,
+      salt: resolveCredentialsSalt(diskCacheEnabled),
       filePath: DEFAULT_CREDENTIALS_PATH,
       saveDelayMs: DEFAULT_SAVE_DELAY_MS,
       cleanupIntervalMs: DEFAULT_CLEANUP_INTERVAL_MS,
       version: CREDENTIALS_VERSION,
-      diskCacheEnabled: nodelink.options.cache?.diskEnabled ?? true
+      diskCacheEnabled
     })
 
     this.nodelink = nodelink

@@ -1,7 +1,7 @@
 import type { EventEmitter } from 'node:events'
 import type * as http from 'node:http'
-import type { WaveMuxWebSocketServer as WebSocketServer } from '../vendor/ws-server/index.ts'
 import type { ServerWebSocket } from 'bun'
+import type { WaveMuxWebSocketServer as WebSocketServer } from '../vendor/ws-server/index.ts'
 import type {
   ApiMiddlewareExtension,
   ApiRouteExtension

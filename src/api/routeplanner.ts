@@ -392,8 +392,7 @@ function handler(
       500,
       'Internal Server Error',
       'Route planner runtime contract is incomplete.',
-      parsedUrl.pathname,
-      true
+      parsedUrl.pathname
     )
     return
   }

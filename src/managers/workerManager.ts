@@ -316,8 +316,7 @@ export const buildWorkerExecArgv = (
   }
 
   const exposeGc =
-    parseBool(env.WAVEMUX_WORKER_EXPOSE_GC) ||
-    parseBool(runtime.workerExposeGc)
+    parseBool(env.WAVEMUX_WORKER_EXPOSE_GC) || parseBool(runtime.workerExposeGc)
   if (exposeGc && !args.includes('--expose-gc')) {
     args.push('--expose-gc')
   }

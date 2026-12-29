@@ -96,7 +96,7 @@ curl -X PATCH "http://localhost:3000/v4/sessions/<SESSION_ID>/players/<GUILD_ID>
   }'
 ```
 
-`room`, `selfMute`, and `selfDeaf` are optional. Re-sending with a fresh `token` rotates credentials smoothly without dropping the track.
+`room`, `selfMute`, and `selfDeaf` are optional. `sessionId`-only updates keep the live LiveKit room connected; changing `endpoint`, `token`, or `room` reconnects cleanly while preserving the active track.
 
 ## YouTube OAuth Refresh Token
 

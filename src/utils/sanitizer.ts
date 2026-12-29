@@ -44,8 +44,7 @@ const YT_TOKEN_REGEX = /\byt\.a\.[A-Za-z0-9_-]{8,}\b/g
 const VK_TOKEN_REGEX = /\bvk1\.a\.[A-Za-z0-9_-]{8,}\b/g
 const SPOTIFY_SP_DC_REGEX = /\bAQDV[A-Za-z0-9_-]{16,}\b/g
 const YOUTUBE_REFRESH_TOKEN_REGEX = /\b1\/\/[A-Za-z0-9_-]{12,}\b/g
-const BOT_TOKEN_REGEX =
-  /\b[MN][A-Za-z\d]{23,26}\.[\w-]{6}\.[\w-]{27,38}\b/g
+const BOT_TOKEN_REGEX = /\b[MN][A-Za-z\d]{23,26}\.[\w-]{6}\.[\w-]{27,38}\b/g
 const BEARER_AUTH_REGEX = /\b(Bearer\s+)([A-Za-z0-9_\-.~+/]{12,}=*)\b/gi
 const BASIC_AUTH_REGEX = /\b(Basic\s+)([A-Za-z0-9_\-.~+/]{12,}=*)\b/gi
 

@@ -1,11 +1,11 @@
 import type { Readable } from 'node:stream'
+import type { AudioProcessingMode } from '../../playback/processing/audioContract.ts'
+import type { TrackPreAnalysisProfile } from '../../playback/processing/MusicalAnalyzer.ts'
 import type {
   VoiceAudioStream,
   VoiceConnection,
   VoicePlayerState
 } from '../../voice/types.ts'
-import type { AudioProcessingMode } from '../../playback/processing/audioContract.ts'
-import type { TrackPreAnalysisProfile } from '../../playback/processing/MusicalAnalyzer.ts'
 import type { RoutePlannerIpBlockEntry } from '../api/routeplanner.types.ts'
 import type { TrackData } from '../index.types.ts'
 import type {

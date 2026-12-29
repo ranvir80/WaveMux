@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
-import { PassThrough } from 'node:stream'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough, Readable } from 'node:stream'
 import { describe, it } from 'node:test'
+import { UpdateManager } from '../../bootstrap/updater/updater.ts'
 import SessionManager from '../../managers/sessionManager.ts'
 import { DuckingController } from '../../playback/processing/DuckingController.ts'
 import { canPassthroughWebmOpus } from '../../playback/processing/OpusPassthrough.ts'
+import { createAudioResource } from '../../playback/processing/streamProcessor.ts'
 import { assertPublicHttpUrl } from '../../utils/urlSafety.ts'
 import { applyEnvOverrides, timingSafeEqualString } from '../../utils.ts'
 import {
@@ -847,6 +852,41 @@ describe('WaveMux regression suite', () => {
     }
   })
 
+  it('http1makeRequest disableRedirects stops auto-following 302 redirects', async () => {
+    const http = await import('node:http')
+    const { http1makeRequest } = await import('../../utils.ts')
+    let secretHit = false
+    const server = http.createServer((req, res) => {
+      if (req.url === '/secret') {
+        secretHit = true
+        res.writeHead(200)
+        res.end('nope')
+        return
+      }
+      res.writeHead(302, { Location: '/secret' })
+      res.end()
+    })
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve())
+    )
+    try {
+      const addr = server.address() as { port: number }
+      const res = await http1makeRequest(
+        `http://127.0.0.1:${addr.port}/start`,
+        {
+          method: 'GET',
+          disableRedirects: true
+        }
+      )
+      assert.equal(res.statusCode, 302)
+      assert.equal(res.headers?.location, '/secret')
+      assert.equal(secretHit, false)
+    } finally {
+      server.closeAllConnections?.()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
   it('WaveMuxVoiceConnection Opus fallback attaches error listener on encodedStream', () => {
     const mock = new MockVoiceTransport()
     const conn = createVoiceConnection(
@@ -869,5 +909,103 @@ describe('WaveMux regression suite', () => {
     assert.ok(encoded.listenerCount('error') >= 1)
     conn.destroy()
     assert.equal(encoded.listenerCount('error'), 0)
+  })
+
+  it('real WAV audio pipeline E2E: createAudioResource -> Filters/Flow -> WaveMuxVoiceConnection -> MockVoiceTransport', async () => {
+    const pcm = makeSinePcm(8, 12000)
+    const wavHeader = Buffer.alloc(44)
+    wavHeader.write('RIFF', 0)
+    wavHeader.writeUInt32LE(36 + pcm.length, 4)
+    wavHeader.write('WAVE', 8)
+    wavHeader.write('fmt ', 12)
+    wavHeader.writeUInt32LE(16, 16)
+    wavHeader.writeUInt16LE(1, 20)
+    wavHeader.writeUInt16LE(2, 22)
+    wavHeader.writeUInt32LE(48000, 24)
+    wavHeader.writeUInt32LE(48000 * 2 * 2, 28)
+    wavHeader.writeUInt16LE(4, 32)
+    wavHeader.writeUInt16LE(16, 34)
+    wavHeader.write('data', 36)
+    wavHeader.writeUInt32LE(pcm.length, 40)
+    const wavBuffer = Buffer.concat([wavHeader, pcm])
+
+    const mockNodeLink = {
+      options: {
+        playback: {
+          voice: { outputFormat: 'pcm' },
+          audio: { resamplingQuality: 'fastest', processingMode: 'legacy' }
+        }
+      },
+      extensions: { audioInterceptors: [] }
+    } as unknown as Parameters<typeof createAudioResource>[3]
+
+    const resource = createAudioResource(
+      '1489002100000043980',
+      Readable.from(wavBuffer),
+      'audio/wav',
+      mockNodeLink,
+      {},
+      0.8,
+      null,
+      false,
+      false,
+      false
+    )
+    assert.ok(resource.pcmStream)
+
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043980',
+        userId: '1489002100000043981',
+        transport: 'mock'
+      },
+      mock
+    )
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043982'
+    })
+    conn.voiceServerUpdate({ endpoint: 'wss://voice.local', token: 'tok-1' })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+
+    const finished = new Promise<{ status: string; reason?: string }>(
+      (resolve, reject) => {
+        // Keep the event loop alive while FramePacer's unref'd timer drains the decoded frames.
+        const keepAlive = setTimeout(() => {
+          reject(new Error('Timed out waiting for WAV pipeline drain'))
+        }, 3000)
+        conn.on('playerStateChange', (_prev, next) => {
+          if (next.status === 'idle' && next.reason === 'finished') {
+            clearTimeout(keepAlive)
+            resolve(next)
+          }
+        })
+      }
+    )
+
+    conn.play(resource)
+    const endState = await finished
+    assert.deepEqual(endState, { status: 'idle', reason: 'finished' })
+    assert.ok(mock.getSnapshot().framesReceived >= 8)
+    resource.destroy()
+    conn.destroy()
+  })
+
+  it('UpdateManager.acquireLock() is atomic under concurrent callers', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wavemux-lock-'))
+    try {
+      const updater = new UpdateManager(tmpDir)
+      const [a, b] = await Promise.all([
+        updater.acquireLock(),
+        updater.acquireLock()
+      ])
+      assert.equal(Number(a) + Number(b), 1)
+      await updater.releaseLock()
+      assert.equal(await updater.acquireLock(), true)
+      await updater.releaseLock()
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

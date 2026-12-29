@@ -1,5 +1,6 @@
 import type { Readable } from 'node:stream'
 import { PassThrough, pipeline, Transform } from 'node:stream'
+import { DEFAULT_MAX_REDIRECTS, REDIRECT_STATUS_CODES } from '../constants.ts'
 import { publishIcyMetadata } from '../playback/icyMetadata.ts'
 import type {
   HttpResolvedTrackData,
@@ -24,6 +25,48 @@ import type {
 } from '../typings/utils.types.ts'
 import { assertPublicHttpUrl } from '../utils/urlSafety.ts'
 import { encodeTrack, getVersion, http1makeRequest, logger } from '../utils.ts'
+
+async function safeHttpRequest(
+  initialUrl: string,
+  options: Parameters<typeof http1makeRequest>[1]
+): Promise<Awaited<ReturnType<typeof http1makeRequest>>> {
+  let currentUrl = initialUrl
+  let currentOptions = { ...options, disableRedirects: true }
+  for (let hop = 0; hop <= DEFAULT_MAX_REDIRECTS; hop++) {
+    await assertPublicHttpUrl(currentUrl)
+    const res = await http1makeRequest(currentUrl, currentOptions)
+    const status = (res as HttpRequestResult).statusCode || 0
+    const headers = (res as HttpRequestResult).headers as
+      | Record<string, unknown>
+      | undefined
+    const location = headerToString(headers?.location).trim()
+    const isRedirect =
+      REDIRECT_STATUS_CODES.includes(
+        status as (typeof REDIRECT_STATUS_CODES)[number]
+      ) && Boolean(location)
+
+    if (!isRedirect) {
+      return { ...res, finalUrl: currentUrl }
+    }
+    ;(res.stream as unknown as Readable | undefined)?.destroy?.()
+    if (hop === DEFAULT_MAX_REDIRECTS) {
+      throw new Error(
+        `Too many redirects (${DEFAULT_MAX_REDIRECTS}) for ${initialUrl}`
+      )
+    }
+    const nextUrl = new URL(location, currentUrl).href
+    currentUrl = nextUrl
+    if (
+      status === 303 ||
+      ((status === 301 || status === 302) &&
+        currentOptions.method !== 'GET' &&
+        currentOptions.method !== 'HEAD')
+    ) {
+      currentOptions = { ...currentOptions, method: 'GET' }
+    }
+  }
+  throw new Error(`Too many redirects for ${initialUrl}`)
+}
 
 /**
  * Default user agent for HTTP source requests.
@@ -327,7 +370,7 @@ export default class HttpSource implements SourceInstance {
         )
       }
 
-      let data = await http1makeRequest(url, {
+      let data = await safeHttpRequest(url, {
         method: 'HEAD',
         headers: requestHeaders
       }).catch((err) => {
@@ -350,7 +393,7 @@ export default class HttpSource implements SourceInstance {
         isValidMediaType(headContentType)
 
       if (!headOk) {
-        const getData = await http1makeRequest(url, {
+        const getData = await safeHttpRequest(url, {
           method: 'GET',
           streamOnly: true,
           headers: requestHeaders
@@ -365,11 +408,6 @@ export default class HttpSource implements SourceInstance {
           loadType: 'error',
           exception: { message: String(data.error), severity: 'common' }
         }
-      }
-
-      const finalUrl = (data as HttpRequestResult).finalUrl
-      if (finalUrl && finalUrl !== url) {
-        await assertPublicHttpUrl(finalUrl)
       }
 
       if (((data as HttpRequestResult).statusCode || 0) >= 400) {
@@ -547,25 +585,15 @@ export default class HttpSource implements SourceInstance {
         streamUrl: string,
         startByte = 0
       ): Promise<Awaited<ReturnType<typeof http1makeRequest>>> => {
-        await assertPublicHttpUrl(streamUrl)
         const headers =
           startByte > 0
             ? { ...baseHeaders, Range: `bytes=${startByte}-` }
             : baseHeaders
-        const res = await http1makeRequest(streamUrl, {
+        return await safeHttpRequest(streamUrl, {
           method: 'GET',
           streamOnly: true,
           headers
         })
-        if (res.finalUrl && res.finalUrl !== streamUrl) {
-          try {
-            await assertPublicHttpUrl(res.finalUrl)
-          } catch (err) {
-            ;(res.stream as unknown as Readable | undefined)?.destroy?.()
-            throw err
-          }
-        }
-        return res
       }
 
       let response = await requestStream(url)

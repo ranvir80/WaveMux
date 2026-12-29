@@ -559,14 +559,15 @@ export default class SpotifySource implements SourceInstance {
           try {
             const res = await http1makeRequest(this.config.externalAuthUrl, {
               disableBodyCompression: true,
+              timeout: 15000,
               signal
             })
             if (signal.aborted) return false
             const body = res.body as {
               accessToken?: string
               accessTokenExpirationTimestampMs?: number
-            }
-            if (res.statusCode === 200 && body.accessToken) {
+            } | null
+            if (res.statusCode === 200 && body?.accessToken) {
               return storeToken(
                 body.accessToken,
                 body.accessTokenExpirationTimestampMs

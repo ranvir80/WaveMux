@@ -527,10 +527,10 @@ export const config: NodelinkConfig = {
       clients: {
         search: ['Android'],
         playback: [
-          'VisionOs',
-          'AndroidVR_OAUTH',
-          'TV_DOWN',
           'TV',
+          'AndroidVR_OAUTH',
+          'VisionOs',
+          'TV_DOWN',
           'TVCast',
           'WebEmbedded',
           'WebParentTools',
@@ -540,10 +540,10 @@ export const config: NodelinkConfig = {
           'AndroidVR',
         ],
         resolve: [
-          'VisionOs',
-          'AndroidVR_OAUTH',
-          'TV_DOWN',
           'TV',
+          'AndroidVR_OAUTH',
+          'VisionOs',
+          'TV_DOWN',
           'TVCast',
           'WebEmbedded',
           'WebParentTools',

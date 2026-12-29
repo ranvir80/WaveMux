@@ -526,56 +526,67 @@ export default class JioSaavnSource {
     return body
   }
 
-  /**
-   * Fetches canonical song metadata from JioSaavn APIs.
-   * @param id - Song identifier.
-   * @returns Song payload or null when unavailable.
-   */
-  private async _fetchSongMetadata(
+  private async _fetchSongByDetails(
     id: string
   ): Promise<JioSaavnSongPayload | null> {
-    let data = await this._getJson({ __call: 'song.getDetails', pids: id })
+    const data = await this._getJson({ __call: 'song.getDetails', pids: id })
     const details = this.toObject(data) as JioSaavnSongDetailsResponse | null
+    if (!details) return null
 
-    if (details) {
-      const byId = this._parseSongPayload(details[id])
-      if (byId) return byId
+    const byId = this._parseSongPayload(details[id])
+    if (byId) return byId
 
-      const firstSong = Array.isArray(details.songs)
-        ? this._parseSongPayload(details.songs[0])
-        : null
-      if (firstSong) return firstSong
-    }
+    return Array.isArray(details.songs)
+      ? this._parseSongPayload(details.songs[0])
+      : null
+  }
 
-    logger(
-      'warn',
-      'JioSaavn',
-      `song.getDetails failed for ${id}. Retrying with webapi.get...`
-    )
-
-    data = await this._getJson({
+  private async _fetchSongByWebApi(
+    id: string
+  ): Promise<JioSaavnSongPayload | null> {
+    const data = await this._getJson({
       __call: 'webapi.get',
       api_version: '4',
       token: id,
       type: 'song'
     })
-
     const webApiPayload = this.toObject(
       data
     ) as JioSaavnWebApiGetResponse | null
+    if (!webApiPayload) return null
 
-    if (webApiPayload) {
-      if (Array.isArray(webApiPayload.songs) && webApiPayload.songs[0]) {
-        return this._parseSongPayload(webApiPayload.songs[0])
-      }
-      const values = Object.values(webApiPayload)
-      if (values[0] && typeof values[0] === 'object') {
-        const payload = this._parseSongPayload(values[0])
-        if (payload) return payload
-      }
+    if (Array.isArray(webApiPayload.songs) && webApiPayload.songs[0]) {
+      return this._parseSongPayload(webApiPayload.songs[0])
     }
-
+    const values = Object.values(webApiPayload)
+    if (values[0] && typeof values[0] === 'object') {
+      return this._parseSongPayload(values[0])
+    }
     return null
+  }
+
+  /**
+   * Fetches canonical song metadata from JioSaavn APIs.
+   * URL tokens (typically >= 10 chars, e.g. `AgIAQyBeWlI`) use `webapi.get`
+   * directly to avoid a wasted `song.getDetails` round-trip.
+   */
+  private async _fetchSongMetadata(
+    id: string
+  ): Promise<JioSaavnSongPayload | null> {
+    const preferWebApi = id.length >= 10
+    const primary = preferWebApi
+      ? await this._fetchSongByWebApi(id)
+      : await this._fetchSongByDetails(id)
+    if (primary) return primary
+
+    logger(
+      'debug',
+      'JioSaavn',
+      `${preferWebApi ? 'webapi.get' : 'song.getDetails'} missed for ${id}; trying fallback endpoint.`
+    )
+    return preferWebApi
+      ? this._fetchSongByDetails(id)
+      : this._fetchSongByWebApi(id)
   }
 
   /**

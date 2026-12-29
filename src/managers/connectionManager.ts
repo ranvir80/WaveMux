@@ -22,13 +22,13 @@ const dnsLookup = promisify(dns.lookup)
 
 const DEFAULT_TEST_ENDPOINTS: ConnectionEndpoint[] = [
   {
-    name: 'Cachefly',
-    url: 'http://cachefly.cachefly.net/10mb.test',
+    name: 'Cloudflare',
+    url: 'https://speed.cloudflare.com/__down?bytes=10485760',
     expectedSizeBytes: 10 * 1024 * 1024
   },
   {
-    name: 'Cloudflare',
-    url: 'https://speed.cloudflare.com/__down?bytes=10485760',
+    name: 'Cachefly',
+    url: 'http://cachefly.cachefly.net/10mb.test',
     expectedSizeBytes: 10 * 1024 * 1024
   },
   {

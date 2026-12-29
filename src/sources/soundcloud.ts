@@ -127,7 +127,10 @@ export default class SoundCloudSource
     }
 
     try {
-      const mainPage = await makeRequest(SOUNDCLOUD_URL, { method: 'GET' })
+      const mainPage = await makeRequest(SOUNDCLOUD_URL, {
+        method: 'GET',
+        timeout: 30000
+      })
 
       if (!mainPage || mainPage.error) {
         this._logError('Failed to load SoundCloud main page', mainPage?.error)
@@ -160,7 +163,9 @@ export default class SoundCloudSource
           clientId = await Promise.any(
             assetMatches.map(async (match) => {
               const assetUrl = match[0]
-              const asset = await http1makeRequest(assetUrl)
+              const asset = await http1makeRequest(assetUrl, {
+                timeout: 45000
+              })
 
               if (asset && !asset.error && typeof asset.body === 'string') {
                 const idMatch = asset.body.match(CLIENT_ID_PATTERN)

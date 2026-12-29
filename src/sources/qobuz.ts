@@ -737,7 +737,9 @@ export default class QobuzSource {
    */
   private async fetchBundleJs(): Promise<string | null> {
     try {
-      const { body } = await http1makeRequest(`${WEB_PLAYER_BASE_URL}/login`)
+      const { body } = await http1makeRequest(`${WEB_PLAYER_BASE_URL}/login`, {
+        timeout: 30000
+      })
       const pageHtml = this.asString(body)
       if (!pageHtml) return null
 
@@ -746,10 +748,29 @@ export default class QobuzSource {
       )
       if (!bundleMatch?.[1]) return null
 
-      const { body: bundleJs } = await http1makeRequest(
-        `${WEB_PLAYER_BASE_URL}${bundleMatch[1]}`
-      )
-      return this.asString(bundleJs)
+      const bundleUrl = `${WEB_PLAYER_BASE_URL}${bundleMatch[1]}`
+      const maxAttempts = 2
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const { body: bundleJs } = await http1makeRequest(bundleUrl, {
+            timeout: 60000
+          })
+          const content = this.asString(bundleJs)
+          if (content) return content
+        } catch (err) {
+          if (attempt < maxAttempts) {
+            logger(
+              'warn',
+              'Qobuz',
+              `bundle.js fetch timed out or failed (attempt ${attempt}/${maxAttempts}), retrying: ${this.getErrorMessage(err)}`
+            )
+            await new Promise((r) => setTimeout(r, 1000))
+            continue
+          }
+          throw err
+        }
+      }
+      return null
     } catch (error) {
       logger(
         'error',

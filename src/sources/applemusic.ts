@@ -9,7 +9,12 @@ import type {
   WorkerNodeLink
 } from '../typings/sources/source.types.ts'
 import type { SourceTestCase } from '../typings/sources/test.types.ts'
-import { encodeTrack, getBestMatch, http1makeRequest } from '../utils.ts'
+import {
+  encodeTrack,
+  getBestMatch,
+  http1makeRequest,
+  logger
+} from '../utils.ts'
 
 /**
  * Metadata for Apple Music catalog resource attributes.
@@ -348,7 +353,8 @@ export default class AppleMusicSource implements SourceInstance {
   private async fetchNewToken(): Promise<string | null> {
     try {
       const { body: html, statusCode } = await http1makeRequest(
-        'https://music.apple.com/us/browse'
+        'https://music.apple.com/us/browse',
+        { timeout: 30000 }
       )
       if (statusCode !== 200 || typeof html !== 'string') return null
 
@@ -357,17 +363,41 @@ export default class AppleMusicSource implements SourceInstance {
       )
       if (!scriptMatch?.[1]) return null
 
-      const { body: jsData, statusCode: jsStatus } = await http1makeRequest(
-        `https://music.apple.com${scriptMatch[1]}`
-      )
-      if (jsStatus !== 200 || typeof jsData !== 'string') return null
+      const scriptUrl = `https://music.apple.com${scriptMatch[1]}`
+      const maxAttempts = 2
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const { body: jsData, statusCode: jsStatus } = await http1makeRequest(
+            scriptUrl,
+            { timeout: 60000 }
+          )
+          if (jsStatus !== 200 || typeof jsData !== 'string') return null
 
-      const tokenMatch = jsData.match(
-        /(?<token>(ey[\w-]+)\.([\w-]+)\.([\w-]+))/
+          const tokenMatch = jsData.match(
+            /(?<token>(ey[\w-]+)\.([\w-]+)\.([\w-]+))/
+          )
+          const token = tokenMatch?.groups?.token
+          return token ? Buffer.from(token).toString('utf8') : null
+        } catch (err) {
+          if (attempt < maxAttempts) {
+            logger(
+              'warn',
+              'AppleMusic',
+              `Token bundle fetch failed (attempt ${attempt}/${maxAttempts}), retrying: ${err instanceof Error ? err.message : String(err)}`
+            )
+            await new Promise((r) => setTimeout(r, 1000))
+            continue
+          }
+          throw err
+        }
+      }
+      return null
+    } catch (err) {
+      logger(
+        'warn',
+        'AppleMusic',
+        `Failed to fetch Apple Music token: ${err instanceof Error ? err.message : String(err)}`
       )
-      const token = tokenMatch?.groups?.token
-      return token ? Buffer.from(token).toString('utf8') : null
-    } catch {
       return null
     }
   }

@@ -26,7 +26,9 @@ export interface FramePacerOptions {
   onStuck?: () => void
   onError?: (err: Error) => void
   onDrain?: () => void
+  onLowWater?: () => void
   onStats?: (stats: PacedFrameStats) => void
+  lowWaterFrames?: number
   stuckTimeoutMs?: number
 }
 
@@ -97,7 +99,9 @@ export class FramePacer {
   private readonly onStuck?: () => void
   private readonly onError?: (err: Error) => void
   private readonly onDrain?: () => void
+  private readonly onLowWater?: () => void
   private readonly onStats?: (stats: PacedFrameStats) => void
+  private readonly lowWaterFrames: number
   private readonly stuckTimeoutMs: number
 
   private readonly queue: Int16Array[] = []
@@ -127,7 +131,11 @@ export class FramePacer {
     this.onStuck = options.onStuck
     this.onError = options.onError
     this.onDrain = options.onDrain
+    this.onLowWater = options.onLowWater
     this.onStats = options.onStats
+    this.lowWaterFrames =
+      options.lowWaterFrames ??
+      Math.max(1, Math.floor(this.maxBufferedFrames / 2))
     this.stuckTimeoutMs = options.stuckTimeoutMs ?? 35000
   }
 
@@ -242,6 +250,9 @@ export class FramePacer {
 
     if (!this.paused) {
       const frame = this.queue.shift()
+      if (this.queue.length <= this.lowWaterFrames) {
+        this.onLowWater?.()
+      }
       if (frame) {
         if (this.inFlightCount < this.maxInFlight) {
           this.stats.framesExpected++

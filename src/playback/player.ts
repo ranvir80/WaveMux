@@ -2278,13 +2278,15 @@ export class Player {
       })
     }
 
-    await this.waitEvent(
-      'playerStateChange',
-      (s: VoicePlayerState) => s.status === 'playing',
-      undefined,
-      resource.stream ?? undefined,
-      signal
-    )
+    if (this.connection?.playerState?.status !== 'playing') {
+      await this.waitEvent(
+        'playerStateChange',
+        (s: VoicePlayerState) => s.status === 'playing',
+        undefined,
+        resource.stream ?? undefined,
+        signal
+      )
+    }
     if (signal.aborted || this.destroying || this.track !== playbackTrack)
       return false
 
@@ -3074,12 +3076,14 @@ export class Player {
       this._cleanupCurrentAudioStream('seekeable-seek', true)
       this._resetAudioConsumptionBaseline(position)
       this.connection?.play(resource as unknown)
-      await this.waitEvent(
-        'playerStateChange',
-        (s: VoicePlayerState) => s.status === 'playing',
-        undefined,
-        resource.stream ?? undefined
-      )
+      if (this.connection?.playerState?.status !== 'playing') {
+        await this.waitEvent(
+          'playerStateChange',
+          (s: VoicePlayerState) => s.status === 'playing',
+          undefined,
+          resource.stream ?? undefined
+        )
+      }
       if (isStale()) {
         resource.destroy()
         return false
@@ -3248,12 +3252,14 @@ export class Player {
       })
     }
 
-    await this.waitEvent(
-      'playerStateChange',
-      (s: VoicePlayerState) => s.status === 'playing',
-      undefined,
-      resource.stream ?? undefined
-    )
+    if (this.connection?.playerState?.status !== 'playing') {
+      await this.waitEvent(
+        'playerStateChange',
+        (s: VoicePlayerState) => s.status === 'playing',
+        undefined,
+        resource.stream ?? undefined
+      )
+    }
 
     if (isStale()) return false
 

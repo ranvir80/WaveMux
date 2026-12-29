@@ -163,6 +163,12 @@ describe('WaveMux regression suite', () => {
     await new Promise<void>((resolve) => conn.connect(resolve))
 
     const pcmStream = new PassThrough()
+    // Listener attached immediately AFTER conn.play() must receive 'playing'.
+    const playingSeen = new Promise<void>((resolve) => {
+      conn.once('playerStateChange', (_prev, next) => {
+        if (next.status === 'playing') resolve()
+      })
+    })
     conn.play({
       pcmStream,
       stream: pcmStream,
@@ -172,6 +178,7 @@ describe('WaveMux regression suite', () => {
         pcmStream.destroy()
       }
     })
+    await playingSeen
     pcmStream.write(makeSinePcm(6))
     pcmStream.end()
 
@@ -203,6 +210,11 @@ describe('WaveMux regression suite', () => {
     await new Promise<void>((resolve) => conn.connect(resolve))
 
     const pcmStream = new PassThrough()
+    const playingSeen = new Promise<void>((resolve) => {
+      conn.once('playerStateChange', (_prev, next) => {
+        if (next.status === 'playing') resolve()
+      })
+    })
     conn.play({
       pcmStream,
       stream: pcmStream,
@@ -212,6 +224,7 @@ describe('WaveMux regression suite', () => {
         pcmStream.destroy()
       }
     })
+    await playingSeen
     pcmStream.write(makeSinePcm(4))
     conn.cancelPlaybackTimers()
     conn.pause('test')
@@ -347,6 +360,46 @@ describe('WaveMux regression suite', () => {
     receiveStream.emit('error', new Error('simulated remote read failure'))
     await waitMs(20)
     relay.detach(conn)
+    conn.destroy()
+  })
+
+  it('backpressure pauses fast PCM source and resumes on low-water mark without dropping track', async () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043904',
+        userId: '1489002100000043901',
+        transport: 'mock'
+      },
+      mock
+    )
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043905'
+    })
+    conn.voiceServerUpdate({ endpoint: 'wss://voice.local', token: 'tok-1' })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+
+    const pcmStream = new PassThrough()
+    conn.play({
+      pcmStream,
+      stream: pcmStream,
+      setVolume() {},
+      setFilters() {},
+      destroy() {
+        pcmStream.destroy()
+      }
+    })
+
+    // Write 55 frames in one burst (> maxBufferedFrames = 50): stream must pause.
+    pcmStream.write(makeSinePcm(55))
+    await waitMs(20)
+    assert.equal(pcmStream.isPaused(), true)
+
+    // After draining past low-water mark (25 frames ~ 500ms+), stream resumes automatically.
+    await waitMs(700)
+    assert.equal(pcmStream.isPaused(), false)
+
     conn.destroy()
   })
 })

@@ -1,4 +1,6 @@
 # WaveMux
+[![Vibe score](https://isvibecoded.com/api/badge?repo=ranvir80/WaveMux)](https://isvibecoded.com/ranvir80/WaveMux)
+
 
 An open-source, self-hosted audio server built natively for **Fluxer** voice (LiveKit/WebRTC), with a **Lavalink v4-compatible** HTTP and WebSocket API.
 
@@ -113,3 +115,4 @@ WaveMux is open source under the **GNU General Public License v3 (GPL-3.0-or-lat
 In short: anyone is free to use, study, modify, copy, and share this code, or build their own project from it — as long as any modified or redistributed version is also kept public and open source under the same GPL-3.0 license.
 
 The vendored WebSocket server in [src/vendor/ws-server/](src/vendor/ws-server/) is under the BSD 2-Clause license (see [src/vendor/ws-server/LICENSE](src/vendor/ws-server/LICENSE)).
+

@@ -114,9 +114,11 @@ export class AudioMixer extends Readable {
   ): Buffer {
     if (layersPCM.size === 0 || !this.enabled) return mainPCM
 
-    const outputBuffer = Buffer.allocUnsafe(mainPCM.length)
+    const alignedByteLength = mainPCM.length - (mainPCM.length % 2)
+    // Allocate via Int16Array so byteOffset is always 2-byte aligned (avoids odd-offset copy mismatch).
+    const outputView = new Int16Array(alignedByteLength / 2)
+    const outputBuffer = Buffer.from(outputView.buffer)
     const mainView = this._asInt16Array(mainPCM)
-    const outputView = this._asInt16Array(outputBuffer)
 
     const activeLayerViews: Array<{ view: Int16Array; volume: number }> = []
     for (const layer of layersPCM.values()) {
@@ -135,7 +137,7 @@ export class AudioMixer extends Readable {
         const layer = activeLayerViews[j]
         if (!layer) continue
         if (i < layer.view.length) {
-          sample += ((layer.view[i] ?? 0) * layer.volume) | 0
+          sample += Math.round((layer.view[i] ?? 0) * layer.volume)
         }
       }
 

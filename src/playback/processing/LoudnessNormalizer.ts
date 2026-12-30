@@ -189,7 +189,7 @@ export class LoudnessNormalizer {
     if (inputView.length === 0) return
     if (!this._channelBuffer) return
 
-    const frameCount = inputView.length / this.channels
+    const frameCount = Math.floor(inputView.length / this.channels)
     const channelBuffer = this._channelBuffer
 
     let energyState = this._energyState

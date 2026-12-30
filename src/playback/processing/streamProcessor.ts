@@ -127,8 +127,9 @@ const _floatToInt16Buffer = (floatArray: Float32Array): Buffer => {
   const output = new Int16Array(length)
 
   for (let i = 0; i < length; i++) {
-    output[i] =
+    output[i] = Math.round(
       _clampSample(floatArray[i] || 0) * AUDIO_CONSTANTS.pcmFloatFactor
+    )
   }
 
   return Buffer.from(output.buffer, output.byteOffset, output.byteLength)
@@ -2987,6 +2988,8 @@ class StreamAudioResource extends BaseAudioResource {
         channels: AUDIO_CONFIG.channels,
         complexity: nodelink.options.playback.audio?.opusComplexity
       })
+      opusEncoder.setBitrate(128000)
+      opusEncoder.setFEC(true)
       opusEncoder.setDTX(false)
 
       streams.push(opusEncoder)

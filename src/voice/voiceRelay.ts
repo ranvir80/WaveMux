@@ -114,6 +114,7 @@ export function createVoiceRelay({
 
     const generation = nextGeneration(key)
     const conn = connection as ExtendedVoiceConnection
+    const attachToken = conn._voiceRelaySpeakStart
 
     let encoder: OpusEncoderInstance | null = null
     let dataStream: Readable | OpusEncoderInstance = stream
@@ -122,9 +123,10 @@ export function createVoiceRelay({
     if (formatInfo.name === 'opus') {
       try {
         const OpusEncoder = await getOpusEncoder()
-        // Abort if speakEnd or detach() ran while loading the Opus encoder.
+        // Abort if speakEnd, detach(), or a re-attach ran while loading the Opus encoder.
         if (
           !conn._voiceRelayAttached ||
+          conn._voiceRelaySpeakStart !== attachToken ||
           streamGenerations.get(key) !== generation ||
           activeStreams.has(key) ||
           stream.destroyed
@@ -137,6 +139,7 @@ export function createVoiceRelay({
       } catch (err) {
         if (
           !conn._voiceRelayAttached ||
+          conn._voiceRelaySpeakStart !== attachToken ||
           streamGenerations.get(key) !== generation ||
           activeStreams.has(key) ||
           stream.destroyed
@@ -275,7 +278,7 @@ export function createVoiceRelay({
     const prefix = `${conn.guildId}:`
     for (const key of [...streamGenerations.keys()]) {
       if (key.startsWith(prefix)) {
-        nextGeneration(key)
+        streamGenerations.delete(key)
       }
     }
     for (const key of [...activeStreams.keys()]) {

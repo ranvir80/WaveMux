@@ -41,6 +41,20 @@ interface ReceiveEntry {
 
 const STATS_POLL_INTERVAL_MS = 5000
 const MAX_CONSECUTIVE_CAPTURE_ERRORS = 25
+const AUDIO_MAX_BITRATE = 128_000n
+
+export function buildAudioPublishOptions(
+  lk: LiveKitModule,
+  maxBitrate: bigint = AUDIO_MAX_BITRATE
+): InstanceType<LiveKitModule['TrackPublishOptions']> {
+  // Disable DTX and RED so quiet music tails and stereo dynamics are preserved on LiveKit Opus.
+  return new lk.TrackPublishOptions({
+    source: lk.TrackSource.SOURCE_MICROPHONE,
+    dtx: false,
+    red: false,
+    audioEncoding: { maxBitrate }
+  })
+}
 
 const NON_RECOVERABLE_DISCONNECT_REASONS = new Set([
   'CLIENT_INITIATED',
@@ -194,8 +208,7 @@ export class FluxerVoiceTransport implements VoiceTransport {
         this.opts.queueSizeMs
       )
       const track = lk.LocalAudioTrack.createAudioTrack('wavemux-audio', source)
-      const publishOptions = new lk.TrackPublishOptions()
-      publishOptions.source = lk.TrackSource.SOURCE_MICROPHONE
+      const publishOptions = buildAudioPublishOptions(lk)
 
       const participant = room.localParticipant
       if (!participant) {

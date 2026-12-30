@@ -6,9 +6,13 @@ import { PassThrough, Readable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { UpdateManager } from '../../bootstrap/updater/updater.ts'
 import SessionManager from '../../managers/sessionManager.ts'
+import { AudioMixer } from '../../playback/processing/AudioMixer.ts'
 import { DuckingController } from '../../playback/processing/DuckingController.ts'
+import { FadeTransformer } from '../../playback/processing/FadeTransformer.ts'
+import { LoudnessNormalizer } from '../../playback/processing/LoudnessNormalizer.ts'
 import { canPassthroughWebmOpus } from '../../playback/processing/OpusPassthrough.ts'
 import { createAudioResource } from '../../playback/processing/streamProcessor.ts'
+import { VolumeTransformer } from '../../playback/processing/VolumeTransformer.ts'
 import { assertPublicHttpUrl } from '../../utils/urlSafety.ts'
 import { applyEnvOverrides, timingSafeEqualString } from '../../utils.ts'
 import {
@@ -24,6 +28,7 @@ import {
   VOICE_FRAME_OPS
 } from '../voiceFrames.ts'
 import { createVoiceRelay } from '../voiceRelay.ts'
+import { buildAudioPublishOptions } from './FluxerVoiceTransport.ts'
 import {
   FramePacer,
   PCM_BYTES_PER_FRAME,
@@ -1007,5 +1012,141 @@ describe('WaveMux regression suite', () => {
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it('buildAudioPublishOptions disables DTX/RED and sets stereo music bitrate', async () => {
+    const lk = await import('@livekit/rtc-node')
+    const opts = buildAudioPublishOptions(lk)
+    assert.equal(opts.source, lk.TrackSource.SOURCE_MICROPHONE)
+    assert.equal(opts.dtx, false)
+    assert.equal(opts.red, false)
+    assert.equal(opts.audioEncoding?.maxBitrate, 128_000n)
+  })
+
+  it('FramePacer keeps frames queued during transient in-flight saturation without dropping them', async () => {
+    const delivered: number[] = []
+    const resolvers: Array<() => void> = []
+    const pacer = new FramePacer({
+      frameDurationMs: 5,
+      maxInFlight: 1,
+      maxBufferedFrames: 10,
+      onFrame: (pcm) => {
+        delivered.push(pcm[0] ?? -1)
+        return new Promise<boolean>((resolve) => {
+          resolvers.push(() => resolve(true))
+        })
+      }
+    })
+
+    for (let i = 1; i <= 3; i++) {
+      const frame = new Int16Array(1920)
+      frame[0] = i
+      pacer.enqueue(frame)
+    }
+
+    pacer.start()
+    await waitMs(25)
+    assert.deepEqual(delivered, [1])
+    assert.equal(pacer.stats.framesDropped, 0)
+    assert.equal(pacer.queuedCount, 2)
+
+    while (delivered.length < 3) {
+      const release = resolvers.shift()
+      if (release) release()
+      await waitMs(15)
+    }
+    for (const release of resolvers.splice(0)) {
+      release()
+    }
+    pacer.stop(true)
+
+    assert.deepEqual(delivered, [1, 2, 3])
+    assert.equal(pacer.stats.framesDropped, 0)
+  })
+
+  it('VolumeTransformer rounds samples and keeps stereo L/R gain identical during fades', () => {
+    const vt = new VolumeTransformer({
+      sampleRate: 48000,
+      channels: 2,
+      volume: 1,
+      fadeDurationMs: 100,
+      lookaheadMs: 0,
+      enableAGC: false
+    })
+    vt.setVolume(0.5)
+    const input = Buffer.alloc(16)
+    for (let i = 0; i < 8; i++) {
+      input.writeInt16LE(1001, i * 2)
+    }
+    const out = vt.process(input)
+    for (let f = 0; f < 4; f++) {
+      const left = out.readInt16LE(f * 4)
+      const right = out.readInt16LE(f * 4 + 2)
+      assert.equal(left, right)
+    }
+    vt.destroy()
+
+    const rounder = new VolumeTransformer({
+      sampleRate: 48000,
+      channels: 2,
+      volume: 0.5,
+      fadeDurationMs: 0,
+      lookaheadMs: 1,
+      enableAGC: false
+    })
+    const buf = Buffer.alloc(480 * 2)
+    for (let i = 0; i < 480; i++) buf.writeInt16LE(3, i * 2)
+    rounder.process(buf)
+    const flushed = rounder.process(Buffer.alloc(480 * 2))
+    assert.equal(flushed.readInt16LE(0), 2)
+    rounder.destroy()
+  })
+
+  it('FadeTransformer keeps stereo L/R gain identical and rounds s16le samples', () => {
+    const fade = new FadeTransformer({
+      sampleRate: 48000,
+      channels: 2,
+      volume: 1
+    })
+    fade.fadeTo(0.5, 1, 'linear')
+    const input = Buffer.alloc(16)
+    for (let i = 0; i < 8; i++) input.writeInt16LE(1001, i * 2)
+    const out = fade.process(input)
+    for (let f = 0; f < 4; f++) {
+      assert.equal(out.readInt16LE(f * 4), out.readInt16LE(f * 4 + 2))
+    }
+    fade.setGain(0.5)
+    const single = Buffer.alloc(4)
+    single.writeInt16LE(3, 0)
+    single.writeInt16LE(3, 2)
+    const rounded = fade.process(single)
+    assert.equal(rounded.readInt16LE(0), 2)
+    assert.equal(rounded.readInt16LE(2), 2)
+  })
+
+  it('AudioMixer.mixBuffers returns aligned output and rounds layer contributions', () => {
+    const mixer = new AudioMixer({ enabled: true })
+    const main = Buffer.alloc(8)
+    main.writeInt16LE(100, 0)
+    main.writeInt16LE(-100, 2)
+    const layer = Buffer.alloc(8)
+    layer.writeInt16LE(3, 0)
+    layer.writeInt16LE(-3, 2)
+    const mixed = mixer.mixBuffers(
+      main,
+      new Map([['l1', { buffer: layer, volume: 0.5 }]])
+    )
+    assert.equal(mixed.byteOffset % 2, 0)
+    assert.equal(mixed.readInt16LE(0), 102)
+    assert.equal(mixed.readInt16LE(2), -101)
+    mixer.destroy()
+  })
+
+  it('LoudnessNormalizer.process ignores trailing partial frame samples', () => {
+    const norm = new LoudnessNormalizer({ sampleRate: 48000, channels: 2 })
+    const view = new Int16Array([1000, -1000, 32000])
+    assert.doesNotThrow(() => norm.process(view))
+    assert.equal(view[2], 32000)
+    norm.destroy()
   })
 })

@@ -275,43 +275,41 @@ export class FramePacer {
     }
 
     if (!this.paused) {
-      const frame = this.dequeue()
-      if (this.queuedCount <= this.lowWaterFrames) {
-        this.onLowWater?.()
-      }
-      if (frame) {
+      if (this.queuedCount > 0) {
+        // Keep head frame queued during transient captureFrame stalls; enqueue() hardCap bounds memory.
         if (this.inFlightCount < this.maxInFlight) {
-          const gen = this.generation
-          this.stats.framesExpected++
-          this.inFlightCount++
-          this.onFrame(frame, PCM_SAMPLE_RATE, PCM_CHANNELS)
-            .then((sent) => {
-              if (gen !== this.generation) return
-              if (sent === false) {
-                this.stats.framesNulled++
-              } else {
-                this.stats.framesSent++
-              }
-              this.onStats?.(this.stats)
-            })
-            .catch((err: unknown) => {
-              if (gen !== this.generation) return
-              this.stats.framesDropped++
-              this.onStats?.(this.stats)
-              this.onError?.(
-                err instanceof Error ? err : new Error(String(err))
-              )
-            })
-            .finally(() => {
-              if (gen !== this.generation) return
-              this.inFlightCount--
-              this.checkDrained()
-            })
-        } else {
-          // Backpressure guard when captureFrame stalls beyond maxInFlight.
-          this.stats.framesExpected++
-          this.stats.framesDropped++
-          this.onStats?.(this.stats)
+          const frame = this.dequeue()
+          if (this.queuedCount <= this.lowWaterFrames) {
+            this.onLowWater?.()
+          }
+          if (frame) {
+            const gen = this.generation
+            this.stats.framesExpected++
+            this.inFlightCount++
+            this.onFrame(frame, PCM_SAMPLE_RATE, PCM_CHANNELS)
+              .then((sent) => {
+                if (gen !== this.generation) return
+                if (sent === false) {
+                  this.stats.framesNulled++
+                } else {
+                  this.stats.framesSent++
+                }
+                this.onStats?.(this.stats)
+              })
+              .catch((err: unknown) => {
+                if (gen !== this.generation) return
+                this.stats.framesDropped++
+                this.onStats?.(this.stats)
+                this.onError?.(
+                  err instanceof Error ? err : new Error(String(err))
+                )
+              })
+              .finally(() => {
+                if (gen !== this.generation) return
+                this.inFlightCount--
+                this.checkDrained()
+              })
+          }
         }
       } else if (this.draining) {
         this.checkDrained()

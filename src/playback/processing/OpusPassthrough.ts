@@ -159,6 +159,8 @@ export class OpusPassthroughTransform extends Transform {
       channels: this.channels,
       complexity: this.nodelink.options.playback.audio?.opusComplexity
     })
+    encoder.setBitrate(128000)
+    encoder.setFEC(true)
     encoder.setDTX(false)
 
     encoder.on('data', (opusChunk: Buffer) => {

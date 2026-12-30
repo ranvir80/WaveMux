@@ -146,32 +146,26 @@ export class FadeTransformer extends Transform implements IFadeTransformer {
 
     if (gainStart === 1 && gainEnd === 1) return chunk
 
-    let view: Int16Array | null = null
-    let _useBuffer = false
+    const frameCount = Math.floor(sampleCount / this.channels)
+    const step = frameCount > 1 ? (gainEnd - gainStart) / (frameCount - 1) : 0
 
     if (chunk.byteOffset % 2 === 0) {
-      view = new Int16Array(chunk.buffer, chunk.byteOffset, sampleCount)
-    } else {
-      _useBuffer = true
-    }
-
-    const step = sampleCount > 1 ? (gainEnd - gainStart) / (sampleCount - 1) : 0
-
-    if (view) {
+      const view = new Int16Array(chunk.buffer, chunk.byteOffset, sampleCount)
+      let gain = gainStart
       for (let i = 0; i < view.length; i++) {
-        const gain = gainStart + step * i
-        const sample = view[i] ?? 0
-        const value = sample * gain
-        view[i] = value < -32768 ? -32768 : value > 32767 ? 32767 : value | 0
+        const value = (view[i] ?? 0) * gain
+        view[i] =
+          value < -32768 ? -32768 : value > 32767 ? 32767 : Math.round(value)
+        if ((i + 1) % this.channels === 0) gain += step
       }
     } else {
+      let gain = gainStart
       for (let i = 0; i < sampleCount; i++) {
-        const gain = gainStart + step * i
-        const sample = chunk.readInt16LE(i * 2)
-        const value = sample * gain
+        const value = chunk.readInt16LE(i * 2) * gain
         const clamped =
-          value < -32768 ? -32768 : value > 32767 ? 32767 : value | 0
+          value < -32768 ? -32768 : value > 32767 ? 32767 : Math.round(value)
         chunk.writeInt16LE(clamped, i * 2)
+        if ((i + 1) % this.channels === 0) gain += step
       }
     }
 
@@ -209,10 +203,12 @@ export class FadeTransformer extends Transform implements IFadeTransformer {
       }
     }
     if (gainStart === 1 && gainEnd === 1) return chunk
-    const step = sampleCount > 1 ? (gainEnd - gainStart) / (sampleCount - 1) : 0
+    const frameCount = sampleCount / this.channels
+    const step = frameCount > 1 ? (gainEnd - gainStart) / (frameCount - 1) : 0
+    let gain = gainStart
     for (let i = 0; i < sampleCount; i++) {
       const offset = i * 4
-      const output = chunk.readFloatLE(offset) * (gainStart + step * i)
+      const output = chunk.readFloatLE(offset) * gain
       if (
         !Number.isFinite(output) ||
         Math.abs(output) > 3.4028234663852886e38
@@ -220,6 +216,7 @@ export class FadeTransformer extends Transform implements IFadeTransformer {
         throw new RangeError(`Protected fade overflow at sample ${i}`)
       }
       chunk.writeFloatLE(output, offset)
+      if ((i + 1) % this.channels === 0) gain += step
     }
     return chunk
   }

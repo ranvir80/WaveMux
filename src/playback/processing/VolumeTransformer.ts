@@ -42,6 +42,7 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
   public readonly limiterSoftness: number
   private readonly _thresholdValue: number
   private readonly _limitHeadroom: number
+  private readonly gateThresholdLUFS?: number
   private agc: LoudnessNormalizer | null
 
   /**
@@ -117,12 +118,13 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
     this._thresholdValue = this.limiterThreshold * INT16_MAX
     this._limitHeadroom = INT16_MAX - this._thresholdValue
 
+    this.gateThresholdLUFS = options.gateThresholdLUFS
     this.agc = enableAGC
       ? new LoudnessNormalizer({
           sampleRate: this.sampleRate,
           channels: this.channels,
           targetLoudness: -14,
-          gateThresholdLUFS: options.gateThresholdLUFS
+          gateThresholdLUFS: this.gateThresholdLUFS
         })
       : null
   }
@@ -132,7 +134,8 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
       this.agc = new LoudnessNormalizer({
         sampleRate: this.sampleRate,
         channels: this.channels,
-        targetLoudness: -14
+        targetLoudness: -14,
+        gateThresholdLUFS: this.gateThresholdLUFS
       })
     } else if (!enabled && this.agc) {
       this.agc = null
@@ -256,8 +259,9 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
     }
 
     const { gainStart, gainEnd } = this._computeFadeGains(usableSamples)
+    const frameCount = Math.floor(usableSamples / this.channels)
     const gainStep =
-      usableSamples > 1 ? (gainEnd - gainStart) / (usableSamples - 1) : 0
+      frameCount > 1 ? (gainEnd - gainStart) / (frameCount - 1) : 0
     let gain = gainStart
 
     if (this.lookaheadSamples > 0 && this.lookaheadBuffer) {
@@ -285,17 +289,19 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
         for (let i = 0; i < usableSamples; i++) {
           const sample = view[i] ?? 0
           outputView[i] = delay[index] ?? 0
-          delay[index] = sample * gain
+          delay[index] = Math.round(sample * gain)
           if (++index === delay.length) index = 0
         }
       } else {
         for (let i = 0; i < usableSamples; i++) {
           const rawSample = view ? (view[i] ?? 0) : chunk.readInt16LE(i * 2)
           const outputSample = delay[index] ?? 0
-          delay[index] = this._applyLimiter(rawSample * gain)
+          delay[index] = this._clampToInt16(
+            this._applyLimiter(rawSample * gain)
+          )
           if (++index === delay.length) index = 0
           outputView[i] = outputSample
-          gain += gainStep
+          if ((i + 1) % this.channels === 0) gain += gainStep
         }
       }
       this.lookaheadIndex = index
@@ -308,14 +314,14 @@ export class VolumeTransformer extends Transform implements IVolumeTransformer {
         const scaled = chunk.readInt16LE(i * 2) * gain
         const limited = this._applyLimiter(scaled)
         chunk.writeInt16LE(this._clampToInt16(limited), i * 2)
-        gain += gainStep
+        if ((i + 1) % this.channels === 0) gain += gainStep
       }
     } else {
       for (let i = 0; i < view.length; i++) {
         const scaled = (view[i] ?? 0) * gain
         const limited = this._applyLimiter(scaled)
         view[i] = this._clampToInt16(limited)
-        gain += gainStep
+        if ((i + 1) % this.channels === 0) gain += gainStep
       }
     }
 

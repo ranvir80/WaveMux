@@ -491,6 +491,11 @@ export class FluxerVoiceTransport implements VoiceTransport {
       if (epoch !== this.connectEpoch || this.disconnecting) return
       this.stopStatsPolling()
       const reasonText = formatDisconnectReason(lk, reason)
+      logger(
+        'warn',
+        'FluxerVoice',
+        `LiveKit room disconnected for guild ${this.credentials?.guildId ?? 'unknown'}: ${reasonText}`
+      )
       this.setState({
         status: 'disconnected',
         ping: 0,

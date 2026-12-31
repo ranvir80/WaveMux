@@ -31,12 +31,14 @@ export interface LoadTracksIdentifierGroups {
 export type LoadTracksTarget =
   | { kind: 'url'; url: string }
   | { kind: 'unifiedSearch'; query: string }
+  | { kind: 'searchWithDefault'; query: string }
   | { kind: 'search'; source?: string; query: string }
 
 /**
  * Worker task names accepted by the source worker manager.
  */
-export type LoadTracksWorkerTask = 'resolve' | 'search' | 'unifiedSearch'
+export type LoadTracksWorkerTask =
+  'resolve' | 'search' | 'unifiedSearch' | 'searchWithDefault'
 
 /**
  * Payloads passed to worker tasks for track loading.
@@ -111,6 +113,11 @@ export interface ApiTrackSources {
    * Performs a unified search across all sources.
    */
   unifiedSearch: (query: string) => Promise<unknown>
+
+  /**
+   * Searches configured default sources in order until results are found.
+   */
+  searchWithDefault: (query: string) => Promise<unknown>
 
   /**
    * Performs a search against a specific source.

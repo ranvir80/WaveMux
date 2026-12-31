@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { describe, it } from 'node:test'
+import { parseUpdateManifest } from '../../bootstrap/updater/manifest.ts'
 import { UpdateManager } from '../../bootstrap/updater/updater.ts'
 import SessionManager from '../../managers/sessionManager.ts'
 import { AudioMixer } from '../../playback/processing/AudioMixer.ts'
@@ -13,7 +14,9 @@ import { LoudnessNormalizer } from '../../playback/processing/LoudnessNormalizer
 import { canPassthroughWebmOpus } from '../../playback/processing/OpusPassthrough.ts'
 import { createAudioResource } from '../../playback/processing/streamProcessor.ts'
 import { VolumeTransformer } from '../../playback/processing/VolumeTransformer.ts'
-import { assertPublicHttpUrl } from '../../utils/urlSafety.ts'
+import { formatYouTubeHttpError } from '../../sources/youtube/common.ts'
+import { LogSanitizer } from '../../utils/sanitizer.ts'
+import { assertPublicHttpUrl, isBlockedIp } from '../../utils/urlSafety.ts'
 import { applyEnvOverrides, timingSafeEqualString } from '../../utils.ts'
 import {
   createVoiceConnection,
@@ -1148,5 +1151,82 @@ describe('WaveMux regression suite', () => {
     assert.doesNotThrow(() => norm.process(view))
     assert.equal(view[2], 32000)
     norm.destroy()
+  })
+
+  it('formatYouTubeHttpError summarizes IP blocks, titles, and API messages safely', () => {
+    assert.match(
+      formatYouTubeHttpError(
+        'youtube',
+        403,
+        '<html><title>Sorry...</title><p>sending automated queries</p></html>'
+      ),
+      /403.*automated-query IP block/
+    )
+    assert.equal(
+      formatYouTubeHttpError(
+        'youtube',
+        503,
+        '<html><title>Service Unavailable</title></html>'
+      ),
+      'Failed to load results from youtube. Status: 503 (Service Unavailable)'
+    )
+    assert.equal(
+      formatYouTubeHttpError('youtube', 400, { error: { message: 'Bad key' } }),
+      'Failed to load results from youtube. Status: 400 (Bad key)'
+    )
+    assert.equal(
+      formatYouTubeHttpError('youtube', 403, undefined),
+      'Failed to load results from youtube. Status: 403'
+    )
+  })
+
+  it('isBlockedIp blocks IPv4-mapped, IPv4-compatible, NAT64, 6to4, and Teredo loopback/private IPv6', () => {
+    for (const ip of [
+      '0:0:0:0:0:ffff:7f00:1',
+      '::127.0.0.1',
+      '64:ff9b::127.0.0.1',
+      '64:ff9b:1::1',
+      '2002:7f00:0001::',
+      '2001::1'
+    ]) {
+      assert.equal(isBlockedIp(ip), true, `expected ${ip} to be blocked`)
+    }
+    assert.equal(isBlockedIp('2001:4860:4860::8888'), false)
+    assert.equal(isBlockedIp('8.8.8.8'), false)
+  })
+
+  it('LogSanitizer redacts refresh_token/accessToken and preserves ::1', () => {
+    const sanitizer = new LogSanitizer()
+    const out = sanitizer.sanitize(
+      'refresh_token=secret123 accessToken=tok456 peer=::1 ok'
+    )
+    assert.equal(out.includes('secret123'), false)
+    assert.equal(out.includes('tok456'), false)
+    assert.equal(out.includes('::1'), true)
+  })
+
+  it('parseUpdateManifest validates commit hex and HTTPS URLs', () => {
+    assert.equal(
+      parseUpdateManifest({
+        version: '1.0.1',
+        commit: '../evil',
+        url: 'https://github.com/ranvir80/wavemux/archive/main.tar.gz'
+      }),
+      null
+    )
+    assert.equal(
+      parseUpdateManifest({
+        version: '1.0.1',
+        commit: 'deadbeef',
+        url: 'http://example.com/update.tar.gz'
+      }),
+      null
+    )
+    const valid = parseUpdateManifest({
+      version: '1.0.1',
+      commit: 'deadbeef1234',
+      url: 'https://github.com/ranvir80/wavemux/archive/main.tar.gz'
+    })
+    assert.equal(valid?.commit, 'deadbeef1234')
   })
 })

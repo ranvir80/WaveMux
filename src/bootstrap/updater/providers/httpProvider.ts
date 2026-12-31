@@ -175,6 +175,22 @@ export class HttpProvider implements UpdateProvider {
     manifest: UpdateManifest,
     destination: string
   ): Promise<UpdateDownloadResult> {
+    const parsedUrl = new URL(manifest.url)
+    const allowedHosts = new Set([
+      'github.com',
+      'codeload.github.com',
+      'raw.githubusercontent.com'
+    ])
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      !allowedHosts.has(parsedUrl.hostname)
+    ) {
+      throw new Error(`Rejected untrusted update URL: ${manifest.url}`)
+    }
+    if (!manifest.sha256 || !/^[0-9a-f]{64}$/i.test(manifest.sha256)) {
+      throw new Error('Update manifest is missing a valid SHA-256 checksum')
+    }
+    const maxBytes = 100 * 1024 * 1024
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeout)
 
@@ -197,8 +213,16 @@ export class HttpProvider implements UpdateProvider {
       const hash = createHash('sha256')
       const output = createWriteStream(destination)
       const source = Readable.fromWeb(response.body as never)
+      let downloadedBytes = 0
 
       source.on('data', (chunk: Buffer) => {
+        downloadedBytes += chunk.length
+        if (downloadedBytes > maxBytes) {
+          source.destroy(
+            new Error(`Update archive exceeds max size (${maxBytes} bytes)`)
+          )
+          return
+        }
         hash.update(chunk)
       })
 
@@ -207,22 +231,14 @@ export class HttpProvider implements UpdateProvider {
       const fileStat = await stat(destination)
       const sha256 = hash.digest('hex')
 
-      if (manifest.sha256) {
-        const expected = Buffer.from(manifest.sha256.toLowerCase(), 'utf8')
-        const actual = Buffer.from(sha256.toLowerCase(), 'utf8')
-        if (
-          expected.length !== actual.length ||
-          !timingSafeEqual(expected, actual)
-        ) {
-          throw new Error(
-            `SHA-256 mismatch: expected ${manifest.sha256}, got ${sha256}`
-          )
-        }
-      } else {
-        logger(
-          'warn',
-          'HttpProvider',
-          'Update manifest omitted sha256 checksum; verify release integrity.'
+      const expected = Buffer.from(manifest.sha256.toLowerCase(), 'utf8')
+      const actual = Buffer.from(sha256.toLowerCase(), 'utf8')
+      if (
+        expected.length !== actual.length ||
+        !timingSafeEqual(expected, actual)
+      ) {
+        throw new Error(
+          `SHA-256 mismatch: expected ${manifest.sha256}, got ${sha256}`
         )
       }
 

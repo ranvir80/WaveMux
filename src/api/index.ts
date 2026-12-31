@@ -69,9 +69,17 @@ const SENSITIVE_BODY_KEYS = new Set([
   'token',
   'password',
   'secret',
+  'client_secret',
+  'clientsecret',
   'code',
+  'apikey',
+  'api_key',
   'accesstoken',
-  'refreshtoken'
+  'access_token',
+  'refreshtoken',
+  'refresh_token',
+  'authorization',
+  'cookie'
 ])
 
 const redactHeaders = (
@@ -783,7 +791,8 @@ async function requestHandler(
     (logLevel === 'info' || logLevel === 'debug' || !logLevel)
   if (shouldLogRequest) {
     const safeHeaders = redactHeaders(req.headers as Record<string, unknown>)
-    const safeBody = req.body ? redactBodyValue(req.body) : undefined
+    const safeBody =
+      logLevel === 'debug' && req.body ? redactBodyValue(req.body) : undefined
     logger(
       'info',
       'Request',

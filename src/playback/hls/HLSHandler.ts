@@ -60,6 +60,8 @@ export default class HLSHandler extends PassThrough {
   private hasMedia = false
   private justResynced: boolean
   private masterRefreshCounter: number
+  private resyncRetries = 0
+  private static readonly MAX_RESYNC_RETRIES = 5
 
   /**
    * Creates a new HLSHandler.
@@ -193,13 +195,19 @@ export default class HLSHandler extends PassThrough {
       if (this.stop) return
 
       if (error || statusCode !== 200) {
-        if (statusCode === 403 || statusCode === 410) {
-          if (this.currentUrl !== this.masterUrl) {
-            this.currentUrl = this.masterUrl
-            this.justResynced = true
-            setImmediate(() => this._playlistLoop())
-            return
-          }
+        if (
+          (statusCode === 403 || statusCode === 410) &&
+          this.currentUrl !== this.masterUrl &&
+          this.resyncRetries < HLSHandler.MAX_RESYNC_RETRIES
+        ) {
+          this.resyncRetries++
+          const delayMs = Math.min(5000, 250 * 2 ** (this.resyncRetries - 1))
+          this.currentUrl = this.masterUrl
+          this.justResynced = true
+          setTimeout(() => {
+            if (!this.stop) this._playlistLoop()
+          }, delayMs).unref()
+          return
         }
         throw new Error(`Playlist fetch failed: ${statusCode}`)
       }
@@ -208,14 +216,22 @@ export default class HLSHandler extends PassThrough {
       try {
         parsed = parsePlaylist(playlistContent as string, this.currentUrl)
       } catch (e) {
-        if (this.currentUrl !== this.masterUrl) {
+        if (
+          this.currentUrl !== this.masterUrl &&
+          this.resyncRetries < HLSHandler.MAX_RESYNC_RETRIES
+        ) {
+          this.resyncRetries++
+          const delayMs = Math.min(5000, 250 * 2 ** (this.resyncRetries - 1))
           this.currentUrl = this.masterUrl
           this.justResynced = true
-          setImmediate(() => this._playlistLoop())
+          setTimeout(() => {
+            if (!this.stop) this._playlistLoop()
+          }, delayMs).unref()
           return
         }
         throw e
       }
+      this.resyncRetries = 0
 
       if (parsed.isMaster) {
         await this._handleMasterPlaylist(parsed)

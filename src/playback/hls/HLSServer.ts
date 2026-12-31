@@ -206,6 +206,10 @@ export class HLSServer {
         newSession.destroyed = true
         newSession.feeder?.destroy()
         newSession.feeder = null
+        const destroyErr = new Error('HLS session destroyed')
+        for (const reject of newSession.pendingRejecters.values()) {
+          reject(destroyErr)
+        }
         newSession.segments.clear()
         newSession.pendingSegments.clear()
         newSession.pendingResolvers.clear()

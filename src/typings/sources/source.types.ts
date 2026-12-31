@@ -264,6 +264,7 @@ export type TaskType =
   | 'resolve'
   | 'search'
   | 'unifiedSearch'
+  | 'searchWithDefault'
   | 'loadLyrics'
   | 'loadMeaning'
   | 'loadChapters'

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsPromises from 'node:fs/promises'
+import http from 'node:http'
+import https from 'node:https'
 import inspector from 'node:inspector'
 import net from 'node:net'
 import os from 'node:os'
@@ -776,8 +778,6 @@ const handleProfilerCommand = async (
 
     const httpAgentsDebug = (() => {
       try {
-        const http = require('node:http')
-        const https = require('node:https')
         const httpAgent = http.globalAgent
         const httpsAgent = https.globalAgent
         return {
@@ -850,13 +850,20 @@ const handleProfilerCommand = async (
   }
 
   if (action === 'openInspector') {
-    const host = typeof payload.host === 'string' ? payload.host : '127.0.0.1'
+    const requestedHost =
+      typeof payload.host === 'string' ? payload.host.trim() : '127.0.0.1'
+    if (requestedHost !== '127.0.0.1' && requestedHost !== '::1') {
+      return {
+        success: false,
+        error: 'Inspector host must be loopback (127.0.0.1 or ::1).'
+      }
+    }
     const port =
       typeof payload.port === 'number' && Number.isInteger(payload.port)
         ? payload.port
         : 0
     const wait = payload.exposeWait === true
-    inspector.open(port, host, wait)
+    inspector.open(port, requestedHost, wait)
     return {
       success: true,
       pid: process.pid,
@@ -1151,12 +1158,17 @@ const sendProcessMessage = (
   }
 }
 
-const { EVENT_SOCKET_PATH, COMMAND_SOCKET_PATH, WORKER_CLUSTER_ID } =
-  process.env as NodeJS.ProcessEnv & {
-    EVENT_SOCKET_PATH?: string
-    COMMAND_SOCKET_PATH?: string
-    WORKER_CLUSTER_ID?: string
-  }
+const {
+  EVENT_SOCKET_PATH,
+  COMMAND_SOCKET_PATH,
+  WORKER_SOCKET_TOKEN,
+  WORKER_CLUSTER_ID
+} = process.env as NodeJS.ProcessEnv & {
+  EVENT_SOCKET_PATH?: string
+  COMMAND_SOCKET_PATH?: string
+  WORKER_SOCKET_TOKEN?: string
+  WORKER_CLUSTER_ID?: string
+}
 
 let WORKER_CLUSTER_ID_OVERRIDE = ''
 let eventSocket: net.Socket | null = null
@@ -1236,7 +1248,7 @@ const handleSocketDisconnect = (
 const sendEventHello = (): boolean => {
   if (!eventSocket || eventSocket.destroyed || !eventSocket.writable)
     return false
-  const payload = v8.serialize({ pid: process.pid })
+  const payload = v8.serialize({ pid: process.pid, token: WORKER_SOCKET_TOKEN })
   const header = Buffer.allocUnsafe(6)
   header.writeUInt8(0, 0)
   header.writeUInt8(0, 1)
@@ -1588,7 +1600,7 @@ function sendCommandFrame(
 
 function sendCommandHello(): boolean {
   if (!commandSocket || commandSocket.destroyed) return false
-  const payload = v8.serialize({ pid: process.pid })
+  const payload = v8.serialize({ pid: process.pid, token: WORKER_SOCKET_TOKEN })
   return sendCommandFrame(0, '', payload)
 }
 
@@ -1978,7 +1990,7 @@ async function initialize() {
   )
 }
 
-initialize()
+const initPromise = initialize()
 startTimers(false)
 
 process.on('uncaughtException', (err) => {
@@ -2342,8 +2354,36 @@ async function processQueue(queueKey: string): Promise<void> {
         const playerKey = `${sessionId}:${guildId}`
         const player = players.get(playerKey)
 
+        const ALLOWED_PLAYER_COMMANDS = new Set([
+          'play',
+          'preload',
+          'clearNextTrack',
+          'stop',
+          'pause',
+          'seek',
+          'volume',
+          'setFilters',
+          'setFading',
+          'setCrossfade',
+          'setLoudnessNormalizer',
+          'setDucking',
+          'updateVoice',
+          'toJSON',
+          'addMix',
+          'removeMix',
+          'updateMix',
+          'getMixes',
+          'subscribeLyrics',
+          'unsubscribeLyrics',
+          'getSponsorBlock',
+          'updateSponsorBlock',
+          'setSponsorBlockSegments',
+          'clearSponsorBlock'
+        ])
         const target = player as Record<string, unknown> | undefined
-        const callable = target?.[command]
+        const callable = ALLOWED_PLAYER_COMMANDS.has(command)
+          ? target?.[command]
+          : undefined
         if (player && callable instanceof Function) {
           result = await (callable as (...fnArgs: unknown[]) => unknown).apply(
             player,
@@ -2370,7 +2410,12 @@ async function processQueue(queueKey: string): Promise<void> {
         const re =
           /^(?:(?<url>(?:https?|ftts):\/\/\S+)|(?<source>(?![A-Za-z]:[\\/])[A-Za-z0-9]+):\s*(?<query>(?!\/\/).+)|(?<local>(?:\/|[A-Za-z]:\\|\\).+))$/is
         const match = re.exec(identifier)
-        if (!match) throw new Error('Invalid identifier')
+        if (!match) {
+          const cleanQuery = identifier.replace(/\r?\n+/g, ' ').trim()
+          if (!cleanQuery) throw new Error('Invalid identifier')
+          result = await nodelink.sources.searchWithDefault(cleanQuery)
+          break
+        }
 
         const { url, source, query, local } = (match.groups ?? {}) as {
           url?: string
@@ -2677,16 +2722,24 @@ process.on('message', (msg: unknown) => {
   enqueueCommand(message.type, message.requestId, message.payload)
 })
 
-setTimeout(() => {
-  if (process.connected) {
-    try {
-      sendProcessMessage({ type: 'ready', pid: process.pid })
-    } catch (e: unknown) {
-      logger(
-        'error',
-        'Worker-IPC',
-        `Failed to send ready: ${getErrorMessage(e)}`
-      )
+initPromise
+  .catch((e: unknown) => {
+    logger(
+      'error',
+      'Worker',
+      `Worker initialization failed: ${getErrorMessage(e)}`
+    )
+  })
+  .finally(() => {
+    if (process.connected) {
+      try {
+        sendProcessMessage({ type: 'ready', pid: process.pid })
+      } catch (e: unknown) {
+        logger(
+          'error',
+          'Worker-IPC',
+          `Failed to send ready: ${getErrorMessage(e)}`
+        )
+      }
     }
-  }
-}, 1000)
+  })

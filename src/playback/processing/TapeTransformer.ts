@@ -183,6 +183,7 @@ export class TapeTransformer extends Transform {
       ? Buffer.allocUnsafe(incomingSamples * 4)
       : new Int16Array(incomingSamples)
     const sampleDurationMs = 1000 / this.sampleRate
+    let framesWritten = 0
 
     for (let f = 0; f < incomingFrames; f++) {
       if (this.tape) {
@@ -229,6 +230,7 @@ export class TapeTransformer extends Transform {
         }
       }
 
+      framesWritten++
       this.inputReadPos += this.currentRate * this.channels
     }
 
@@ -236,12 +238,15 @@ export class TapeTransformer extends Transform {
       this._compact()
     }
 
+    const writtenSamples = framesWritten * this.channels
+    if (writtenSamples === 0) return Buffer.alloc(0)
+
     return float32
-      ? (out as Buffer)
+      ? (out as Buffer).subarray(0, writtenSamples * 4)
       : Buffer.from(
           (out as Int16Array).buffer,
           (out as Int16Array).byteOffset,
-          (out as Int16Array).byteLength
+          writtenSamples * 2
         )
   }
 

@@ -508,6 +508,7 @@ const measuredTasks = new Set<string>([
   'resolve',
   'search',
   'unifiedSearch',
+  'searchWithDefault',
   'loadLyrics',
   'loadMeaning',
   'loadChapters',
@@ -939,12 +940,19 @@ const handleProfilerCommand = async (
   }
 
   if (action === 'openInspector') {
-    const host = typeof payload.host === 'string' ? payload.host : '127.0.0.1'
+    const requestedHost =
+      typeof payload.host === 'string' ? payload.host.trim() : '127.0.0.1'
+    if (requestedHost !== '127.0.0.1' && requestedHost !== '::1') {
+      return {
+        success: false,
+        error: 'Inspector host must be loopback (127.0.0.1 or ::1).'
+      }
+    }
     const port =
       typeof payload.port === 'number' && Number.isInteger(payload.port)
         ? payload.port
         : 0
-    inspector.open(port, host, payload.exposeWait === true)
+    inspector.open(port, requestedHost, payload.exposeWait === true)
     return {
       success: true,
       pid: process.pid,
@@ -1338,6 +1346,11 @@ async function executeTask(
         break
       case 'unifiedSearch':
         result = await runtime.sources?.unifiedSearch(
+          (payload as { query: string }).query
+        )
+        break
+      case 'searchWithDefault':
+        result = await runtime.sources?.searchWithDefault(
           (payload as { query: string }).query
         )
         break

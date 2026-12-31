@@ -249,10 +249,26 @@ const isPidPacket = (value: unknown): value is { pid: number } =>
   value !== null &&
   typeof (value as { pid?: unknown }).pid === 'number'
 
+const MAX_IPC_PAYLOAD_BYTES = 16 * 1024 * 1024
+
+let privateSocketDir: string | null = null
+const getPrivateSocketDir = (): string => {
+  if (!privateSocketDir) {
+    privateSocketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wavemux-ipc-'))
+    try {
+      fs.chmodSync(privateSocketDir, 0o700)
+    } catch {}
+  }
+  return privateSocketDir
+}
+
 const createSocketPath = (name: string): string =>
   os.platform() === 'win32'
     ? `\\\\.\\pipe\\nodelink-${name}-${crypto.randomBytes(8).toString('hex')}`
-    : `/tmp/nodelink-${name}-${crypto.randomBytes(8).toString('hex')}.sock`
+    : path.join(
+        getPrivateSocketDir(),
+        `${name}-${crypto.randomBytes(8).toString('hex')}.sock`
+      )
 
 const resolveExecPath = (): string => {
   const distIndex = path.resolve(__dirname, '../index.js')
@@ -382,6 +398,10 @@ function readSocketFrames(
       const idSize = header.readUInt8(0)
       const type = header.readUInt8(1)
       const payloadSize = header.readUInt32BE(2)
+      if (payloadSize > MAX_IPC_PAYLOAD_BYTES) {
+        socket.destroy(new Error(`IPC frame payload too large: ${payloadSize}`))
+        return
+      }
       const totalSize = 6 + idSize + payloadSize
 
       if (frameBytes < totalSize) break
@@ -430,6 +450,7 @@ export default class WorkerManager {
   private commandServer: net.Server | null
   private commandSockets: Map<number, CommandSocket>
   private eventSockets: Map<number, EventSocket>
+  private socketToken: string
   private socketRotateInProgress: boolean
   private lastSocketRotateAt: number
   private failoverCoordinator: WorkerFailoverCoordinator
@@ -467,10 +488,7 @@ export default class WorkerManager {
     this.fastCommandTimeout = config.cluster?.fastCommandTimeout || 10000
     this.maxRetries = config.cluster?.maxRetries || 2
     this.scalingConfig = {
-      maxPlayersPerWorker:
-        config.cluster.scaling?.maxPlayersPerWorker ||
-        config.cluster.workers ||
-        20,
+      maxPlayersPerWorker: config.cluster.scaling?.maxPlayersPerWorker || 20,
       targetUtilization: config.cluster.scaling?.targetUtilization || 0.7,
       scaleUpThreshold: config.cluster.scaling?.scaleUpThreshold || 0.75,
       scaleDownThreshold: config.cluster.scaling?.scaleDownThreshold ?? 0.3,
@@ -486,6 +504,7 @@ export default class WorkerManager {
     this.commandServer = null
     this.commandSockets = new Map()
     this.eventSockets = new Map()
+    this.socketToken = crypto.randomBytes(32).toString('hex')
     this.socketRotateInProgress = false
     this.lastSocketRotateAt = 0
     this.failoverCoordinator = new WorkerFailoverCoordinator({
@@ -923,6 +942,10 @@ export default class WorkerManager {
       socket.on('close', () => this._removeEventSocket(eventSocket))
 
       readSocketFrames(socket, (type, id, payload) => {
+        if (type !== 0 && !eventSocket._workerId) {
+          socket.destroy()
+          return
+        }
         if (type === 5) {
           this._handleStreamChunk(id, payload)
           return
@@ -948,9 +971,21 @@ export default class WorkerManager {
         try {
           const data = v8.deserialize(payload)
           if (type === 0) {
-            // Event socket hello - register socket to worker by PID
-            if (isPidPacket(data))
+            // Event socket hello - verify shared secret token before registering worker
+            const hello = data as { pid?: unknown; token?: unknown }
+            if (
+              isPidPacket(data) &&
+              typeof hello.token === 'string' &&
+              hello.token.length === this.socketToken.length &&
+              crypto.timingSafeEqual(
+                Buffer.from(hello.token),
+                Buffer.from(this.socketToken)
+              )
+            ) {
               this._registerEventSocket(data.pid, eventSocket)
+            } else {
+              socket.destroy()
+            }
           } else if (type === 3) {
             // playerEvent
             const nodelink = getGlobalNodelink()
@@ -1012,15 +1047,32 @@ export default class WorkerManager {
         if (type === 0) {
           try {
             const data = v8.deserialize(payload)
-            if (isPidPacket(data))
+            const hello = data as { pid?: unknown; token?: unknown }
+            if (
+              isPidPacket(data) &&
+              typeof hello.token === 'string' &&
+              hello.token.length === this.socketToken.length &&
+              crypto.timingSafeEqual(
+                Buffer.from(hello.token),
+                Buffer.from(this.socketToken)
+              )
+            ) {
               this._registerCommandSocket(data.pid, commandSocket)
+            } else {
+              socket.destroy()
+            }
           } catch (e: unknown) {
             logger(
               'error',
               'Cluster',
               `Command socket hello parse error: ${getErrorMessage(e)}`
             )
+            socket.destroy()
           }
+          return
+        }
+        if (!commandSocket._workerId) {
+          socket.destroy()
           return
         }
 
@@ -1414,6 +1466,7 @@ export default class WorkerManager {
     const worker = cluster.fork({
       EVENT_SOCKET_PATH: this.socketPath,
       COMMAND_SOCKET_PATH: this.commandSocketPath,
+      WORKER_SOCKET_TOKEN: this.socketToken,
       WORKER_TYPE: 'playback'
     }) as PlaybackWorker
     worker.workerType = 'playback'
@@ -2100,8 +2153,11 @@ export default class WorkerManager {
         nodelink.statsManager.incrementCommandTimeout(type)
       }
 
+      const isNonIdempotent =
+        type === 'createPlayer' || type === 'playerCommand'
       if (
         !isSeek &&
+        !isNonIdempotent &&
         retryCount < this.maxRetries &&
         (worker.isConnected() || this.commandSockets.has(worker.id))
       ) {

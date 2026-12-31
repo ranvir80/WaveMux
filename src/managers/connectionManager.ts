@@ -1,5 +1,6 @@
-import { exec } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import dns from 'node:dns'
+import net from 'node:net'
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
 import type { Readable } from 'node:stream'
@@ -18,7 +19,10 @@ import type {
 import { http1makeRequest, logger } from '../utils.ts'
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 const dnsLookup = promisify(dns.lookup)
+const VALID_HOSTNAME_RE =
+  /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 
 const DEFAULT_TEST_ENDPOINTS: ConnectionEndpoint[] = [
   {
@@ -503,25 +507,44 @@ export default class ConnectionManager {
     host: string,
     timeoutMs: number
   ): Promise<PingResult> {
+    const trimmed = host.trim()
+    if (
+      !trimmed ||
+      (net.isIP(trimmed) === 0 && !VALID_HOSTNAME_RE.test(trimmed))
+    ) {
+      return { host, alive: false, error: 'Invalid ping host' }
+    }
     const platform = os.platform()
-    const command =
+    const args =
       platform === 'win32'
-        ? `ping -n 4 -w ${timeoutMs} ${host}`
-        : `ping -c 4 -W ${Math.ceil(timeoutMs / 1000)} ${host}`
+        ? [
+            '-n',
+            '4',
+            '-w',
+            String(Math.max(100, Math.floor(timeoutMs))),
+            trimmed
+          ]
+        : [
+            '-c',
+            '4',
+            '-W',
+            String(Math.max(1, Math.ceil(timeoutMs / 1000))),
+            trimmed
+          ]
 
     try {
-      const { stdout, stderr } = await execAsync(command, {
+      const { stdout, stderr } = await execFileAsync('ping', args, {
         timeout: timeoutMs + 2000
       })
       if (stderr?.trim()) {
-        return { host, alive: false, error: stderr.trim() }
+        return { host: trimmed, alive: false, error: stderr.trim() }
       }
       return platform === 'win32'
-        ? this._parseWindowsPing(host, stdout)
-        : this._parseUnixPing(host, stdout)
+        ? this._parseWindowsPing(trimmed, stdout)
+        : this._parseUnixPing(trimmed, stdout)
     } catch (error) {
       return {
-        host,
+        host: trimmed,
         alive: false,
         error: error instanceof Error ? error.message : 'Ping failed'
       }

@@ -798,7 +798,13 @@ export default class HttpSource implements SourceInstance {
         }
         reconnecting = true
 
-        while (!ended && !finalStream.destroyed && !finalStream.writableEnded) {
+        const maxReconnectRetries = 8
+        while (
+          !ended &&
+          !finalStream.destroyed &&
+          !finalStream.writableEnded &&
+          reconnectStreak < maxReconnectRetries
+        ) {
           reconnectStreak++
           const delayMs = Math.min(
             300 * 2 ** Math.min(reconnectStreak - 1, 5),
@@ -807,13 +813,16 @@ export default class HttpSource implements SourceInstance {
           logger(
             'debug',
             'HTTP Source',
-            `[${streamContext}] disconnected reason=${reason} retry=${reconnectStreak} offset=${totalBytesRead} delayMs=${delayMs} url=${activeStreamUrl}`
+            `[${streamContext}] disconnected reason=${reason} retry=${reconnectStreak}/${maxReconnectRetries} offset=${totalBytesRead} delayMs=${delayMs} url=${activeStreamUrl}`
           )
           await wait(delayMs)
           if (ended || finalStream.destroyed || finalStream.writableEnded) break
 
           response = await requestStream(activeStreamUrl, totalBytesRead)
           if (response.statusCode === 416) {
+            if (response.stream && 'destroy' in response.stream) {
+              ;(response.stream as Readable).destroy()
+            }
             finishStream()
             break
           }
@@ -830,6 +839,9 @@ export default class HttpSource implements SourceInstance {
             return
           }
 
+          if (response.stream && 'destroy' in response.stream) {
+            ;(response.stream as Readable).destroy()
+          }
           logger(
             'debug',
             'HTTP Source',
@@ -840,6 +852,18 @@ export default class HttpSource implements SourceInstance {
           }
         }
 
+        if (
+          !ended &&
+          !finalStream.destroyed &&
+          !finalStream.writableEnded &&
+          reconnectStreak >= maxReconnectRetries
+        ) {
+          finalStream.destroy(
+            new Error(
+              `HTTP stream exceeded max reconnect retries (${maxReconnectRetries})`
+            )
+          )
+        }
         reconnecting = false
       }
 

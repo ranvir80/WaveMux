@@ -3317,10 +3317,46 @@ export abstract class BaseClient {
     }
 
     if (!resolvedFormat) {
+      const triedItags = new Set(opusAudioCandidates.map((f) => f.itag))
+      const fallbackAudioCandidates = formats
+        .filter(
+          (format) =>
+            !triedItags.has(format.itag) &&
+            (format.mimeType as string | undefined)?.startsWith('audio/')
+        )
+        .sort((a, b) => {
+          const aOpus = (a.mimeType ?? '').includes('opus') ? 1 : 0
+          const bOpus = (b.mimeType ?? '').includes('opus') ? 1 : 0
+          return bOpus - aOpus || (b.bitrate ?? 0) - (a.bitrate ?? 0)
+        })
+
+      for (const formatRaw of fallbackAudioCandidates) {
+        const format = formatRaw as {
+          url?: string
+          signatureCipher?: string
+          itag: number
+        }
+        resolvedFormat = await _attemptCipherResolution(
+          format,
+          playerScript,
+          context
+        )
+        if (resolvedFormat) {
+          logger(
+            'debug',
+            `youtube-${this.name}`,
+            `Resolved fallback audio-only format: itag ${resolvedFormat.itag}, mimeType ${resolvedFormat.mimeType}`
+          )
+          break
+        }
+      }
+    }
+
+    if (!resolvedFormat) {
       logger(
         'debug',
         `youtube-${this.name}`,
-        'Opus audio-only failed. Attempting fallback to itag 18.'
+        'Audio-only formats failed. Attempting fallback to itag 18.'
       )
       const itag18FormatRaw = formats.find((format) => format.itag === 18)
 
@@ -3715,4 +3751,32 @@ export abstract class BaseClient {
       return null
     }
   }
+}
+
+/**
+ * Formats a concise, safe error message for non-200 YouTube HTTP responses.
+ */
+export function formatYouTubeHttpError(
+  sourceName: string,
+  statusCode: number | undefined,
+  body: unknown
+): string {
+  const base = `Failed to load results from ${sourceName}. Status: ${statusCode}`
+  if (typeof body === 'string') {
+    if (body.includes('sending automated queries')) {
+      return `${base} (Google automated-query IP block; configure a proxy or routePlanner)`
+    }
+    const titleMatch = /<title[^>]*>([^<]{1,80})<\/title>/i.exec(body)
+    if (titleMatch?.[1]) {
+      return `${base} (${titleMatch[1].trim()})`
+    }
+    return base
+  }
+  if (body && typeof body === 'object') {
+    const errMsg = (body as { error?: { message?: unknown } }).error?.message
+    if (typeof errMsg === 'string' && errMsg.trim()) {
+      return `${base} (${errMsg.trim().slice(0, 120)})`
+    }
+  }
+  return base
 }

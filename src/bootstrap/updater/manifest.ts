@@ -16,6 +16,29 @@ export function parseUpdateManifest(data: unknown): UpdateManifest | null {
     )
     return null
   }
+  if (!/^[0-9a-f]{7,40}$/i.test(manifest.commit)) {
+    logger(
+      'warn',
+      'Manifest',
+      `Invalid commit SHA in manifest: ${manifest.commit}`
+    )
+    return null
+  }
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(manifest.url)
+  } catch {
+    logger('warn', 'Manifest', 'Invalid URL in manifest')
+    return null
+  }
+  if (parsedUrl.protocol !== 'https:') {
+    logger(
+      'warn',
+      'Manifest',
+      `Rejected non-HTTPS manifest URL: ${parsedUrl.protocol}`
+    )
+    return null
+  }
 
   return {
     channel: manifest.channel === 'stable' ? 'stable' : 'dev',

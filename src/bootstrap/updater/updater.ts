@@ -372,6 +372,9 @@ export class UpdateManager {
     try {
       const provider = await this.selectProvider()
 
+      if (!/^[0-9a-f]{7,40}$/i.test(manifest.commit)) {
+        throw new Error(`Invalid update commit SHA: ${manifest.commit}`)
+      }
       if (provider.type === 'git') {
         logger(
           'info',
@@ -408,7 +411,17 @@ export class UpdateManager {
         const backupDir = path.join(this.root, UPDATER_PATHS.backup)
         const swapper = new FileSwapper(this.root)
         await swapper.createBackup(backupDir)
-        await swapper.applyStaging(stagingDir)
+        try {
+          await swapper.applyStaging(stagingDir)
+        } catch (swapErr) {
+          logger(
+            'error',
+            'UpdateManager',
+            `Failed to apply staging update; restoring backup: ${swapErr instanceof Error ? swapErr.message : String(swapErr)}`
+          )
+          await swapper.restoreBackup(backupDir).catch(() => {})
+          throw swapErr
+        }
 
         await rm(stagingDir, { recursive: true, force: true }).catch(
           (error) => {
@@ -465,12 +478,14 @@ export class UpdateManager {
         env: process.env
       } as import('node:child_process').SpawnOptions)
 
-      child.on('exit', (code: number | null) => {
-        process.exit(code ?? 0)
+      await new Promise<never>((_resolve, reject) => {
+        child.once('error', (spawnErr: Error) => {
+          reject(new Error(`Failed to respawn server: ${spawnErr.message}`))
+        })
+        child.once('exit', (code: number | null) => {
+          process.exit(code ?? 0)
+        })
       })
-
-      // Halt execution of the parent process forever while the child runs
-      await new Promise(() => {})
 
       return true
     } catch (error) {

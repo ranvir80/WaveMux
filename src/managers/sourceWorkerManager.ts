@@ -76,6 +76,7 @@ type SourceTaskType =
   | 'resolve'
   | 'search'
   | 'unifiedSearch'
+  | 'searchWithDefault'
   | 'loadLyrics'
   | 'loadMeaning'
   | 'loadChapters'
@@ -1014,17 +1015,24 @@ class SourceWorkerManager {
         else res.end()
         return
       }
+      const resolvedStatusCode =
+        statusCode === 500 &&
+        /not found|no default|disabled|not available/i.test(error.message || '')
+          ? 400
+          : statusCode
       const status =
-        statusCode === 503
-          ? 'Service Unavailable'
-          : statusCode === 504
-            ? 'Gateway Timeout'
-            : 'Worker Error'
-      res.writeHead(statusCode, { 'Content-Type': 'application/json' })
+        resolvedStatusCode === 400
+          ? 'Bad Request'
+          : resolvedStatusCode === 503
+            ? 'Service Unavailable'
+            : resolvedStatusCode === 504
+              ? 'Gateway Timeout'
+              : 'Worker Error'
+      res.writeHead(resolvedStatusCode, { 'Content-Type': 'application/json' })
       res.end(
         JSON.stringify({
           timestamp: Date.now(),
-          status: statusCode,
+          status: resolvedStatusCode,
           error: status,
           message: error.message,
           path: request.req?.url

@@ -1,3 +1,4 @@
+import net from 'node:net'
 import type {
   AdmissionConfig,
   AdmissionContext,
@@ -171,9 +172,12 @@ export default class AdmissionManager {
     const ip = this._resolveIp(req)
     const rawSessionId = this._extractSessionId(pathname, req.headers)
     const guildId = this._extractGuildId(pathname)
+    const authenticated = this._checkAuth(req.headers)
     const userId = this._getHeader(req.headers, 'user-id') ?? null
     const sessionId =
-      rawSessionId && this._isSessionProven(rawSessionId, userId)
+      authenticated &&
+      rawSessionId &&
+      this._isSessionProven(rawSessionId, userId)
         ? rawSessionId
         : null
 
@@ -181,7 +185,6 @@ export default class AdmissionManager {
     const operation = this._classifyOperation(method, pathname, body)
     const cost = this._resolveCost(operation)
     const resource = this._classifyResource(operation)
-    const authenticated = this._checkAuth(req.headers)
 
     return {
       ip,
@@ -1248,7 +1251,7 @@ export default class AdmissionManager {
 
     if (!session) return false
 
-    if (userId && session.userId) {
+    if (session.userId) {
       const sessionUserId = Array.isArray(session.userId)
         ? session.userId[0]
         : session.userId
@@ -1320,25 +1323,37 @@ export default class AdmissionManager {
    */
   private _normalizeIp(ip?: string | null): string | null {
     if (!ip) return null
-    let normalized = ip.trim()
+    let normalized = ip.trim().toLowerCase()
     if (!normalized) return null
 
-    const hasIpv4Mapped = normalized.startsWith('::ffff:')
-    if (hasIpv4Mapped) {
-      normalized = normalized.slice(7)
-    }
-
-    const hasBrackets = normalized.startsWith('[') && normalized.endsWith(']')
-    if (hasBrackets) {
+    if (normalized.startsWith('[') && normalized.endsWith(']')) {
       normalized = normalized.slice(1, -1)
     }
 
-    const isIpv6 = normalized.includes(':')
-    if (isIpv6) {
-      const segments = normalized.split(':')
+    const zoneIdx = normalized.indexOf('%')
+    if (zoneIdx !== -1) normalized = normalized.slice(0, zoneIdx)
+
+    const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)
+    if (mapped?.[1]) {
+      return mapped[1]
+    }
+
+    const family = net.isIP(normalized)
+    if (family === 4) return normalized
+    if (family === 6) {
+      const halves = normalized.split('::')
+      if (halves.length > 2) return normalized
+      const left = halves[0] ? halves[0].split(':') : []
+      const right = halves[1] ? halves[1].split(':') : []
+      const missing = Math.max(0, 8 - (left.length + right.length))
+      const full =
+        halves.length === 2
+          ? [...left, ...new Array<string>(missing).fill('0'), ...right]
+          : left
+      const expanded = full.map((g) => g.padStart(4, '0'))
       const maskSize = this.config.ip.ipv6SubnetMask ?? 64
       const segmentCount = Math.min(8, Math.max(1, Math.floor(maskSize / 16)))
-      const prefix = segments.slice(0, segmentCount).join(':')
+      const prefix = expanded.slice(0, segmentCount).join(':')
       return `${prefix}::/${maskSize}`
     }
 
@@ -1354,10 +1369,23 @@ export default class AdmissionManager {
     if (!ignore) return false
 
     if (context.ip && ignore.ips?.includes(context.ip)) return true
-    if (context.userId && ignore.userIds?.includes(context.userId)) return true
-    if (context.guildId && ignore.guildIds?.includes(context.guildId))
+    if (
+      context.authenticated &&
+      context.userId &&
+      ignore.userIds?.includes(context.userId)
+    )
       return true
-    if (context.sessionId && ignore.sessionIds?.includes(context.sessionId))
+    if (
+      context.authenticated &&
+      context.guildId &&
+      ignore.guildIds?.includes(context.guildId)
+    )
+      return true
+    if (
+      context.authenticated &&
+      context.sessionId &&
+      ignore.sessionIds?.includes(context.sessionId)
+    )
       return true
 
     const paths = ignore.paths ?? []
@@ -1493,6 +1521,10 @@ export default class AdmissionManager {
       currentIntervalRequests: 0,
       blockedUntil: 0,
       lastSeen: now
+    }
+    if (this.ipStates.size >= 50_000) {
+      const oldestKey = this.ipStates.keys().next().value
+      if (oldestKey !== undefined) this.ipStates.delete(oldestKey)
     }
     this.ipStates.set(ip, state)
     return state

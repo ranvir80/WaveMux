@@ -502,7 +502,16 @@ export default class PluginManager {
       }
 
       if (source === 'local') {
-        const resolvedPath = path.resolve(this.pluginsDir, localPath || name)
+        const pluginsRoot = path.resolve(this.pluginsDir)
+        const resolvedPath = path.resolve(pluginsRoot, localPath || name)
+        if (!resolvedPath.startsWith(pluginsRoot + path.sep)) {
+          logger(
+            'warn',
+            'PluginManager',
+            `Blocked plugin path traversal outside plugins dir: ${localPath || name}`
+          )
+          return
+        }
         const stat = await fs.stat(resolvedPath)
 
         if (stat.isDirectory()) {
@@ -524,7 +533,16 @@ export default class PluginManager {
             }
 
             if (pkg?.main) {
-              entryPoint = path.join(resolvedPath, pkg.main)
+              const candidateEntry = path.resolve(resolvedPath, pkg.main)
+              if (!candidateEntry.startsWith(resolvedPath + path.sep)) {
+                logger(
+                  'warn',
+                  'PluginManager',
+                  `Blocked plugin main path traversal in ${name}: ${pkg.main}`
+                )
+                return
+              }
+              entryPoint = candidateEntry
             } else {
               try {
                 await fs.access(path.join(resolvedPath, 'index.ts'))

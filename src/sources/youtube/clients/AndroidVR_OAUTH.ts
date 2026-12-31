@@ -29,6 +29,7 @@ import {
   buildTrack,
   checkURLType,
   extractPlaylistSelection,
+  formatYouTubeHttpError,
   YOUTUBE_CONSTANTS
 } from '../common.ts'
 
@@ -134,6 +135,7 @@ export default class AndroidVR_OAUTH extends BaseClient {
     }
 
     try {
+      const authHeaders = await this.getAuthHeaders()
       const {
         body: searchResultRaw,
         error,
@@ -144,7 +146,8 @@ export default class AndroidVR_OAUTH extends BaseClient {
           method: 'POST',
           headers: {
             'User-Agent': this.getClient(context).client.userAgent,
-            'X-Goog-Api-Format-Version': '2'
+            'X-Goog-Api-Format-Version': '2',
+            ...authHeaders
           },
           body: requestBody,
           disableBodyCompression: true,
@@ -157,7 +160,7 @@ export default class AndroidVR_OAUTH extends BaseClient {
       if (error || statusCode !== 200) {
         const message =
           error ||
-          `Failed to load results from ${sourceName}. Status: ${statusCode}`
+          formatYouTubeHttpError(sourceName, statusCode, searchResultRaw)
         logger('error', 'youtube-AndroidVR_OAUTH', message)
         return {
           loadType: 'error',

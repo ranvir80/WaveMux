@@ -30,6 +30,7 @@ import {
   buildTrack,
   checkURLType,
   extractPlaylistSelection,
+  formatYouTubeHttpError,
   YOUTUBE_CONSTANTS
 } from '../common.ts'
 
@@ -149,7 +150,7 @@ export default class VisionOs extends BaseClient {
       if (error || statusCode !== 200) {
         const message =
           error ||
-          `Failed to load results from ${sourceName}. Status: ${statusCode}`
+          formatYouTubeHttpError(sourceName, statusCode, searchResultRaw)
         logger('error', 'YouTube-VisionOS', message)
         return {
           loadType: 'error',

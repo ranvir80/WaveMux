@@ -326,8 +326,8 @@ export const config: NodelinkConfig = {
 
   search: {
     maxResults: 10,
-    defaultSource: ['youtube', 'soundcloud'],
-    unifiedSources: ['youtube', 'soundcloud'],
+    defaultSource: ['jiosaavn', 'youtube', 'soundcloud'],
+    unifiedSources: ['jiosaavn', 'youtube', 'soundcloud'],
     resolveExternalLinks: false,
     fetchChannelInfo: false
   },
@@ -525,7 +525,7 @@ export const config: NodelinkConfig = {
         'nicovideo'
       ],
       clients: {
-        search: ['Android'],
+        search: ['AndroidVR', 'Web', 'Music', 'IOS', 'Android'],
         playback: [
           'TV',
           'AndroidVR_OAUTH',

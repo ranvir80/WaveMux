@@ -658,6 +658,7 @@ export class Player {
     conn.removeListener('stuck', this._connStuckHandler)
     conn.removeListener('speakStart', this._connSpeakStartHandler)
     this.nodelink.voiceRelay?.detach?.(conn)
+    this.duckingController?.detach?.()
   }
 
   /**
@@ -1811,30 +1812,6 @@ export class Player {
               'Player',
               `Player for guild ${this.guildId} is starving and the network stream finished early (${stallPosition}/${this.track.info.length}ms). Treating as stuck.`
             )
-          }
-
-          if (this.streamInfo?.format === 'mp4') {
-            logger(
-              'error',
-              'Player',
-              `Player for guild ${this.guildId} is stuck on an MP4 track. Emitting TRACK_STUCK without recovery.`
-            )
-            this.emitEvent(GatewayEvents.TRACK_STUCK, {
-              guildId: this.guildId,
-              track: this.track,
-              thresholdMs: threshold,
-              reason: 'Playback of MP4 track is stuck'
-            })
-
-            this.nodelink.pluginManager?.callHook(
-              'onTrackStuck',
-              this.guildId,
-              this.track,
-              threshold,
-              'Playback of MP4 track is stuck'
-            )
-            this.stop()
-            return false
           }
 
           if (!this.track.info.isSeekable) {

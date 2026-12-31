@@ -96,7 +96,7 @@ function getEndpointConfig(
  * @returns Full HTML document served by the endpoint.
  */
 function buildPage(code: string): string {
-  const safeCode = JSON.stringify(code)
+  const safeCode = JSON.stringify(code).replace(/</g, '\\u003c')
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -905,6 +905,15 @@ function buildPage(code: string): string {
       } catch {}
     }
 
+    function escHtml(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+    }
+
     function setList(el, rows, className = '', limit = 80) {
       el.innerHTML = ''
       if (!rows || rows.length === 0) {
@@ -926,7 +935,11 @@ function buildPage(code: string): string {
           (row.level === 'error' ? 'err' : '') +
           ' ' +
           (row.level === 'ok' ? 'ok' : '')
-        div.innerHTML = row.html || row.text || ''
+        if (row.html) {
+          div.innerHTML = row.html
+        } else {
+          div.textContent = row.text || ''
+        }
         el.appendChild(div)
       }
     }
@@ -1880,15 +1893,15 @@ function buildPage(code: string): string {
             : 'last seen ' + fmtTime(w.lastSeenAt)
         return {
           level,
-          text:
+          html:
             '<div class="chips">' +
-              '<span class="tag">' + w.type + '</span>' +
-              '<span class="tag">' + w.kind + '</span>' +
-              '<span class="tag">pid ' + w.pid + '</span>' +
-              '<span class="tag">' + statusText + '</span>' +
+              '<span class="tag">' + escHtml(w.type) + '</span>' +
+              '<span class="tag">' + escHtml(w.kind) + '</span>' +
+              '<span class="tag">pid ' + escHtml(w.pid) + '</span>' +
+              '<span class="tag">' + escHtml(statusText) + '</span>' +
             '</div>' +
-            '<div><b>' + w.message + '</b></div>' +
-            '<div class="muted">first seen ' + fmtTime(w.firstSeenAt) + ' | ' + timeText + '</div>'
+            '<div><b>' + escHtml(w.message) + '</b></div>' +
+            '<div class="muted">first seen ' + escHtml(fmtTime(w.firstSeenAt)) + ' | ' + escHtml(timeText) + '</div>'
         }
       })
 
@@ -1904,12 +1917,12 @@ function buildPage(code: string): string {
         level: Number(r.status) >= 400 ? 'error' : '',
         html:
           '<div class="chips">' +
-            '<span class="tag">'+ (r.method || '-') +'</span>' +
-            '<span class="tag">'+ (r.status || '-') +'</span>' +
-            '<span class="tag">'+ (r.durationMs || 0) +'ms</span>' +
+            '<span class="tag">'+ escHtml(r.method || '-') +'</span>' +
+            '<span class="tag">'+ escHtml(r.status || '-') +'</span>' +
+            '<span class="tag">'+ escHtml(r.durationMs || 0) +'ms</span>' +
           '</div>' +
-          '<div class="path-line">'+ (r.path || '-') +'</div>' +
-          '<div class="meta-line">'+ (r.remoteAddress || '-') +' | reason=' + (r.reason || '-') +'</div>',
+          '<div class="path-line">'+ escHtml(r.path || '-') +'</div>' +
+          '<div class="meta-line">'+ escHtml(r.remoteAddress || '-') +' | reason=' + escHtml(r.reason || '-') +'</div>',
         text:
           '<div class="stack">' +
             '<div class="chips">' +
@@ -1977,17 +1990,17 @@ function buildPage(code: string): string {
       const rows = []
       const stopped = report?.steps?.stopped
       const siteRow = (scope, scopeId, s) => {
-        const safeUrl = String(s.url || '-').replace(/"/g, '&quot;')
+        const safeUrl = escHtml(s.url || '-')
         return {
           html:
             '<div class="chips">' +
-              '<span class="tag">' + scope + (scopeId ? (' ' + scopeId) : '') + '</span>' +
+              '<span class="tag">' + escHtml(scope) + (scopeId ? (' ' + escHtml(scopeId)) : '') + '</span>' +
               '<span class="tag">' + (s.bytes/1024/1024).toFixed(2) + 'MB</span>' +
-              '<span class="tag">hits ' + (s.hits || 0) + '</span>' +
-              classifyCallsite(s).map((tag) => '<span class="tag">' + tag + '</span>').join('') +
+              '<span class="tag">hits ' + escHtml(s.hits || 0) + '</span>' +
+              classifyCallsite(s).map((tag) => '<span class="tag">' + escHtml(tag) + '</span>').join('') +
             '</div>' +
-            '<div class="path-line">' + (s.functionName || '(anon)') + '</div>' +
-            '<div class="meta-line"><span class="callsite" data-path="' + safeUrl + '" data-line="' + (s.line || 0) + '">' + (s.url || '-') + ':' + (s.line || 0) + '</span></div>'
+            '<div class="path-line">' + escHtml(s.functionName || '(anon)') + '</div>' +
+            '<div class="meta-line"><span class="callsite" data-path="' + safeUrl + '" data-line="' + escHtml(s.line || 0) + '">' + safeUrl + ':' + escHtml(s.line || 0) + '</span></div>'
         }
       }
 

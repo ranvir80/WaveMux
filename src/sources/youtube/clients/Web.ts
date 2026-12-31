@@ -39,6 +39,7 @@ import {
   buildTrack,
   checkURLType,
   extractPlaylistSelection,
+  formatYouTubeHttpError,
   YOUTUBE_CONSTANTS
 } from '../common.ts'
 import { poTokenManager } from '../sabr/potoken.ts'
@@ -145,8 +146,7 @@ export default class Web extends BaseClient {
 
     if (error || statusCode !== 200) {
       const message =
-        error ||
-        `Failed to load results from ${sourceName}. Status: ${statusCode}`
+        error || formatYouTubeHttpError(sourceName, statusCode, searchResultRaw)
       logger('error', 'YouTube-Web', message)
       return {
         loadType: 'error',

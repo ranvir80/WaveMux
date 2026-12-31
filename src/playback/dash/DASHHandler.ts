@@ -234,17 +234,29 @@ export class DASHHandler extends Transform {
   }
 
   private _sleepOrStop(ms: number): Promise<void> {
+    if (this.stopped) return Promise.resolve()
     return new Promise<void>((resolve) => {
+      let settled = false
+      let pollTimer: NodeJS.Timeout | undefined
+      let sleepTimer: NodeJS.Timeout | undefined
+      const done = () => {
+        if (settled) return
+        settled = true
+        if (pollTimer) clearTimeout(pollTimer)
+        if (sleepTimer) clearTimeout(sleepTimer)
+        resolve()
+      }
       const check = () => {
+        if (settled) return
         if (this.stopped) {
-          resolve()
+          done()
           return
         }
-        setTimeout(check, 50).unref()
+        pollTimer = setTimeout(check, 50)
+        pollTimer.unref()
       }
-      setTimeout(() => {
-        resolve()
-      }, ms).unref()
+      sleepTimer = setTimeout(done, ms)
+      sleepTimer.unref()
       check()
     })
   }

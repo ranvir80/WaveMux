@@ -1365,9 +1365,14 @@ export default class SoundCloudSource
         streamOnly: true
       })
 
-      if (res.error) {
+      if (res.error || (res.statusCode !== 200 && res.statusCode !== 206)) {
+        if (res.stream && 'destroy' in res.stream) {
+          ;(res.stream as { destroy: () => void }).destroy()
+        }
         const errorMsg =
-          typeof res.error === 'string' ? res.error : 'Unknown error'
+          typeof res.error === 'string'
+            ? res.error
+            : `HTTP ${res.statusCode ?? 'unknown'}`
         stream.destroy(new Error(`Stream load failed: ${errorMsg}`))
         return
       }
@@ -1377,6 +1382,15 @@ export default class SoundCloudSource
         stream.destroy(new Error('No stream in response'))
         return
       }
+
+      stream.on('close', () => {
+        if (
+          'destroy' in responseStream &&
+          typeof responseStream.destroy === 'function'
+        ) {
+          responseStream.destroy()
+        }
+      })
 
       responseStream.on('data', (chunk: Buffer) => {
         if (!stream.write(chunk)) responseStream.pause()

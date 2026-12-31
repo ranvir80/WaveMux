@@ -34,7 +34,7 @@ const IPV4_REGEX =
   /\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b/g
 
 const IPV6_REGEX =
-  /\b(?!::1\b|::\b)(?:[0-9a-fA-F]{1,4}:){1,7}(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|(?:::([0-9a-fA-F]{1,4}:){1,7}|::[0-9a-fA-F]{1,4})|(?:\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b)/g
+  /(?<![0-9a-fA-F:])(?!::1(?![0-9a-fA-F:]))(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4}:){1,6}[0-9a-fA-F]{1,4}|::[0-9a-fA-F]{1,4})(?![0-9a-fA-F:])/g
 
 const SSID_REGEX = /\(SSID\s+([^)]+)\)/g
 
@@ -49,7 +49,7 @@ const BEARER_AUTH_REGEX = /\b(Bearer\s+)([A-Za-z0-9_\-.~+/]{12,}=*)\b/gi
 const BASIC_AUTH_REGEX = /\b(Basic\s+)([A-Za-z0-9_\-.~+/]{12,}=*)\b/gi
 
 const KEY_VALUE_SECRET_REGEX =
-  /(["']?(?:[a-zA-Z0-9_]*password|[a-zA-Z0-9_]*secret|decryptionKey|mediaApiToken|apiKey|userToken|mediaUserToken|refreshToken|arl|deviceId|udid)["']?\s*[:=]\s*["']?)([^"'\r\n,;]+)(["']?)/gi
+  /(["']?(?:[a-zA-Z0-9_]*password|[a-zA-Z0-9_]*secret|decryptionKey|mediaApiToken|api[_-]?key|userToken|mediaUserToken|refresh[_-]?token|access[_-]?token|authorization|cookie|arl|deviceId|udid)["']?\s*[:=]\s*["']?)([^"'\s,;]+)(["']?)/gi
 
 const COOKIE_HEADER_REGEX = /(cookie\s*:\s*["']?)([^"'\r\n]+)(["']?)/gi
 const COOKIE_FIELD_REGEX = /(cookies\s*:\s*["'])([^"'\r\n]+)(["'])/gi

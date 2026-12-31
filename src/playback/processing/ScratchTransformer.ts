@@ -293,8 +293,12 @@ export class ScratchTransformer extends Transform {
       this.inputReadPos += this.currentRate * this.channels
 
       if (this.inputReadPos < this.channels) this.inputReadPos = this.channels
-      if (this.inputReadPos >= this.inputWritePos)
-        this.inputReadPos = this.inputWritePos - 1
+      if (this.inputReadPos >= this.inputWritePos) {
+        this.inputReadPos = Math.max(
+          this.channels,
+          this.inputWritePos - this.channels
+        )
+      }
     }
 
     return float32

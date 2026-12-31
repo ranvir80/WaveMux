@@ -65,6 +65,12 @@ const NON_RECOVERABLE_DISCONNECT_REASONS = new Set([
   'USER_REJECTED'
 ])
 
+const JWT_RE = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g
+
+function redactJwt(message: string): string {
+  return message.replace(JWT_RE, '[REDACTED_JWT]')
+}
+
 function formatDisconnectReason(lk: LiveKitModule, reason: unknown): string {
   if (typeof reason === 'number') {
     const mapped = (
@@ -216,6 +222,12 @@ export class FluxerVoiceTransport implements VoiceTransport {
       }
 
       const publication = await participant.publishTrack(track, publishOptions)
+      if (epoch !== this.connectEpoch || this.disconnecting) {
+        await track.close().catch(() => {})
+        await source.close().catch(() => {})
+        await room.disconnect().catch(() => {})
+        return
+      }
       this.audioSource = source
       this.localTrack = track
       this.localTrackSid = publication.sid ?? null
@@ -240,7 +252,9 @@ export class FluxerVoiceTransport implements VoiceTransport {
         `Connected to Fluxer LiveKit room "${room.name || roomName}" for guild ${creds.guildId}`
       )
     } catch (err) {
-      const error = err instanceof Error ? err : new Error(String(err))
+      const rawError = err instanceof Error ? err : new Error(String(err))
+      const error = new Error(redactJwt(rawError.message))
+      error.name = rawError.name
       if (epoch === this.connectEpoch && !this.disconnecting) {
         await this.teardownRoom()
         this.setState(

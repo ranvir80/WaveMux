@@ -36,11 +36,23 @@ const API_BASE = 'https://www.jiosaavn.com/api.php'
 const J_BUFFER = Buffer.from('38346591')
 const HEADERS = {
   'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36',
-  Accept: 'application/json'
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+  Accept: 'application/json',
+  Referer: 'https://www.jiosaavn.com/'
 }
-const HTML_ENTITY_REGEX = /&(?:quot|amp);/g
-const ENTITY_MAP = { '&quot;': '"', '&amp;': '&' }
+const STREAM_HEADERS = {
+  'User-Agent': HEADERS['User-Agent'],
+  Referer: HEADERS.Referer,
+  Accept: '*/*'
+}
+const MEDIA_BITRATE_REGEX = /_(?:12|48|96|160|320)\.mp4$/
+const HTML_ENTITY_REGEX = /&(?:quot|amp|lt|gt|#\d+);/g
+const ENTITY_MAP: Record<string, string> = {
+  '&quot;': '"',
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>'
+}
 const IDENTIFIER_REGEX = /^[A-Za-z0-9_,-]+$/
 const DEFAULT_PLAYLIST_LIMIT = 50
 const DEFAULT_ARTIST_LIMIT = 20
@@ -380,7 +392,7 @@ export default class JioSaavnSource {
 
       let playbackUrl = this._decryptUrl(trackData.encrypted_media_url)
       if (trackData['320kbps'] === 'true' || trackData['320kbps'] === true) {
-        playbackUrl = playbackUrl.replace('_96.mp4', '_320.mp4')
+        playbackUrl = playbackUrl.replace(MEDIA_BITRATE_REGEX, '_320.mp4')
       }
 
       return {
@@ -449,16 +461,43 @@ export default class JioSaavnSource {
     _track: TrackInfo,
     url: string
   ): Promise<JioSaavnLoadStreamResult> {
-    const { stream, error, statusCode } = await http1makeRequest(url, {
-      method: 'GET',
-      streamOnly: true,
-      proxy: this.config.network?.proxy
-    })
-
-    if (error || statusCode !== 200 || !stream) {
-      return this.exceptionLoadResult(
-        `Failed to load stream: ${error || statusCode || 'unknown'}`
+    const candidates = [
+      ...new Set(
+        MEDIA_BITRATE_REGEX.test(url)
+          ? [
+              url,
+              url.replace(MEDIA_BITRATE_REGEX, '_160.mp4'),
+              url.replace(MEDIA_BITRATE_REGEX, '_96.mp4')
+            ]
+          : [url]
       )
+    ]
+
+    let stream: NodeJS.ReadableStream | undefined
+    let lastError: string | number = 'unknown'
+    for (const candidate of candidates) {
+      const res = await http1makeRequest(candidate, {
+        method: 'GET',
+        headers: STREAM_HEADERS,
+        streamOnly: true,
+        proxy: this.config.network?.proxy
+      })
+      if (
+        !res.error &&
+        (res.statusCode === 200 || res.statusCode === 206) &&
+        res.stream
+      ) {
+        stream = res.stream
+        break
+      }
+      if (res.stream && 'destroy' in res.stream) {
+        ;(res.stream as { destroy: () => void }).destroy()
+      }
+      lastError = res.error || res.statusCode || 'unknown'
+    }
+
+    if (!stream) {
+      return this.exceptionLoadResult(`Failed to load stream: ${lastError}`)
     }
 
     const passthrough = new PassThrough()
@@ -482,6 +521,12 @@ export default class JioSaavnSource {
       logger('error', 'JioSaavn', `Stream error: ${this.getErrorMessage(err)}`)
       if (!passthrough.destroyed) {
         passthrough.destroy(err instanceof Error ? err : new Error(String(err)))
+      }
+    })
+
+    passthrough.on('close', () => {
+      if ('destroy' in stream && typeof stream.destroy === 'function') {
+        stream.destroy()
       }
     })
 
@@ -690,10 +735,12 @@ export default class JioSaavnSource {
    */
   private _cleanString(value: string): string {
     if (!value) return ''
-    return value.replace(
-      HTML_ENTITY_REGEX,
-      (tag) => ENTITY_MAP[tag as keyof typeof ENTITY_MAP] || tag
-    )
+    return value.replace(HTML_ENTITY_REGEX, (tag) => {
+      const mapped = ENTITY_MAP[tag]
+      if (mapped !== undefined) return mapped
+      const code = Number(tag.slice(2, -1))
+      return Number.isFinite(code) ? String.fromCharCode(code) : tag
+    })
   }
 
   /**

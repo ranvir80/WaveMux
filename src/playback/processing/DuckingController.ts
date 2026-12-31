@@ -1,4 +1,4 @@
-import type { Buffer } from 'node:buffer'
+import { Buffer } from 'node:buffer'
 import type { Readable } from 'node:stream'
 import type {
   DuckingConfig,
@@ -54,9 +54,16 @@ export class DuckingController {
       if (sampleCount === 0) return
 
       let sumSquare = 0
-      const byteLimit = sampleCount * 2
-      for (let i = 0; i < byteLimit; i += 2) {
-        const sample = pcm.readInt16LE(i)
+      const view =
+        pcm.byteOffset % 2 === 0
+          ? new Int16Array(pcm.buffer, pcm.byteOffset, sampleCount)
+          : (() => {
+              const aligned = new Int16Array(sampleCount)
+              pcm.copy(Buffer.from(aligned.buffer), 0, 0, sampleCount * 2)
+              return aligned
+            })()
+      for (let i = 0; i < view.length; i++) {
+        const sample = view[i] ?? 0
         sumSquare += sample * sample
       }
       const rms = Math.sqrt(sumSquare / sampleCount)

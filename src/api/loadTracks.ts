@@ -111,10 +111,14 @@ function parseIdentifier(
     return { kind: 'search', source: groups.source, query: cleanQuery }
   }
 
+  const cleanQuery = identifier.replace(/\r?\n+/g, ' ').trim()
+  if (Array.isArray(defaultSearchSource) && defaultSearchSource.length > 1) {
+    return { kind: 'searchWithDefault', query: cleanQuery }
+  }
   return {
     kind: 'search',
     source: normalizeDefaultSearchSource(defaultSearchSource),
-    query: identifier.replace(/\r?\n+/g, ' ').trim()
+    query: cleanQuery
   }
 }
 
@@ -130,6 +134,9 @@ function buildWorkerRequest(target: LoadTracksTarget): LoadTracksWorkerRequest {
   }
   if (target.kind === 'unifiedSearch') {
     return { task: 'unifiedSearch', payload: { query: target.query } }
+  }
+  if (target.kind === 'searchWithDefault') {
+    return { task: 'searchWithDefault', payload: { query: target.query } }
   }
   return {
     task: 'search',
@@ -236,6 +243,8 @@ async function handler(
         result = await sources.resolve(target.url)
       } else if (target.kind === 'unifiedSearch') {
         result = await sources.unifiedSearch(target.query)
+      } else if (target.kind === 'searchWithDefault') {
+        result = await sources.searchWithDefault(target.query)
       } else {
         result = await sources.search(target.source, target.query)
       }

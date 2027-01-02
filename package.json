@@ -1,7 +1,7 @@
 {
   "name": "wavemux",
   "version": "1.0.0",
-  "description": "Fluxer-native open-source audio server powered by LiveKit/WebRTC with Lavalink v4 API compatibility.",
+  "description": "Fluxer-native open-source audio server supporting LiveKit/WebRTC and fluxer_voice (QUIC/DAVE) with a Lavalink v4-like API.",
   "license": "GPL-3.0-or-later",
   "author": {
     "name": "Ranvir Pardeshi",

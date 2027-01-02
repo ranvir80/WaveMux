@@ -1,8 +1,8 @@
 # Compatibility Matrix & Provider Support Tiers
 
-WaveMux targets **Lavalink v4 control-protocol compatibility** over HTTP REST and WebSocket while replacing Discord voice egress with a **Fluxer-native LiveKit/WebRTC transport** (`@livekit/rtc-node`).
+WaveMux exposes a **Lavalink v4-like control protocol** over HTTP REST and WebSocket while replacing Discord voice egress with **Fluxer-native voice transports**: LiveKit/WebRTC (`@livekit/rtc-node`) and `fluxer_voice` QUIC/DAVE E2EE (`@fluxerjs/voice`).
 
-> **Scope note:** WaveMux is protocol-similar to Lavalink v4 for bot control, not a drop-in replacement for Discord voice servers.
+> **Scope note:** WaveMux is Lavalink v4-like for bot control, not a drop-in replacement for Discord voice servers.
 
 ## HTTP Endpoints
 
@@ -10,15 +10,15 @@ WaveMux targets **Lavalink v4 control-protocol compatibility** over HTTP REST an
 |---|---|---|---|
 | `/health` | `GET`, `HEAD` | Stable | Unauthenticated container readiness probe (`{ status: "ok", uptime }`) |
 | `/version` | `GET` | Stable | Plain-text version (requires `Authorization`) |
-| `/v4/info` | `GET` | Stable | Reports `isWavemux: true`, `voice.name: "wavemux-fluxer-livekit"`, sources, filters, plugins (`basename` only) |
+| `/v4/info` | `GET` | Stable | Reports `isWavemux: true`, `voice.name: "wavemux-fluxer-livekit"`, `voice.backends: ["fluxer-livekit", "fluxer-voice"]`, sources, filters, plugins (`basename` only) |
 | `/v4/stats` | `GET` | Stable | Server/player/memory/CPU stats |
 | `/v4/metrics` | `GET` | Stable | Prometheus metrics (`wavemux_*`); enforces configured `Bearer` or `Basic` auth + rate limit |
 | `/v4/loadtracks` | `GET` | Stable | Supports URLs, `source:query`, `search:query`, `isrc:<code>`; HTTP source enforces per-hop SSRF validation |
 | `/v4/decodetrack` / `/v4/decodetracks` | `GET` / `POST` | Stable | Invalid `encodedTrack` returns `400 Bad Request` |
-| `/v4/encodetrack` / `/v4/encodetracks` | `POST` | Stable | Lavalink v4 binary track encoding |
+| `/v4/encodetrack` / `/v4/encodetracks` | `POST` | Stable | Lavalink v4-like binary track encoding |
 | `/v4/sessions/:id` | `PATCH` | Stable | Session resuming toggle & timeout (capped at `2147483`s) |
 | `/v4/sessions/:id/players` | `GET` | Stable | List players for session |
-| `/v4/sessions/:id/players/:guildId` | `GET`, `PATCH`, `DELETE` | Stable | Accepts Lavalink v4 track/volume/paused/filters plus Fluxer `voice` fields (`endpoint`, `token`, `sessionId`, `channelId`, optional `room`, `selfMute`, `selfDeaf`) |
+| `/v4/sessions/:id/players/:guildId` | `GET`, `PATCH`, `DELETE` | Stable | Accepts Lavalink v4-like track/volume/paused/filters plus Fluxer `voice` fields (`endpoint`, `token`, `sessionId`, `channelId`, optional `room`, `connection_id`/`connectionId`, `fluxer_voice`/`backend`, `selfMute`, `selfDeaf`; rejects `p2p: true`) |
 | `/v4/websocket` | `WS` | Stable | Unidirectional server → client gateway; accepts raw password or `Bearer <password>` |
 
 ## WebSocket Events & Voice Semantics

@@ -41,7 +41,7 @@ interface ReceiveEntry {
 
 const STATS_POLL_INTERVAL_MS = 5000
 const MAX_CONSECUTIVE_CAPTURE_ERRORS = 25
-const AUDIO_MAX_BITRATE = 128_000n
+const AUDIO_MAX_BITRATE = 256_000n
 
 export function buildAudioPublishOptions(
   lk: LiveKitModule,

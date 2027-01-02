@@ -1026,7 +1026,7 @@ describe('WaveMux regression suite', () => {
     assert.equal(opts.source, lk.TrackSource.SOURCE_MICROPHONE)
     assert.equal(opts.dtx, false)
     assert.equal(opts.red, false)
-    assert.equal(opts.audioEncoding?.maxBitrate, 128_000n)
+    assert.equal(opts.audioEncoding?.maxBitrate, 256_000n)
   })
 
   it('FramePacer keeps frames queued during transient in-flight saturation without dropping them', async () => {

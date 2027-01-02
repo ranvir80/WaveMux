@@ -1,4 +1,5 @@
 import { PassThrough, type Readable } from 'node:stream'
+import { Encoder as OpusEncoder } from '../../playback/opus/Opus.ts'
 import { logger } from '../../utils.ts'
 import {
   hashParticipantId,
@@ -7,7 +8,7 @@ import {
   type VoiceTransport,
   type VoiceTransportState
 } from '../types.ts'
-import { PCM_SAMPLE_RATE } from './framePacer.ts'
+import { PCM_CHANNELS, PCM_SAMPLE_RATE } from './framePacer.ts'
 
 type FluxerVoiceModule = typeof import('@fluxerjs/voice')
 type FluxerVoiceConn = InstanceType<FluxerVoiceModule['FluxerVoiceConnection']>
@@ -29,6 +30,8 @@ interface ReceiveEntry {
 
 const JWT_RE = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g
 const GUILD_VOICE_CHANNEL_TYPE = 2
+// 192 kbps averages ~480 B/20ms frame, well under @fluxerjs/voice's 1080 B passthrough cap so it skips 96 kbps re-encoding.
+const FLUXER_VOICE_OPUS_BITRATE = 192_000
 
 function redactJwt(message: string): string {
   return message.replace(JWT_RE, '[REDACTED_JWT]')
@@ -64,8 +67,7 @@ export class FluxerNewVoiceTransport implements VoiceTransport {
   }
   private credentials: VoiceCredentials | null = null
   private conn: FluxerVoiceConn | null = null
-  private pcmInput: PassThrough | null = null
-  private pcmStarted = false
+  private opusEncoder: OpusEncoder | null = null
   private muted = false
   private deafened = false
   private receiveEnabled: boolean
@@ -256,33 +258,32 @@ export class FluxerNewVoiceTransport implements VoiceTransport {
     channels: number
   ): Promise<boolean> {
     if (this.muted || !this.conn || !this.state.connected) return false
-    if (!this.pcmInput || this.pcmInput.destroyed) {
-      this.pcmInput = new PassThrough()
-      this.pcmStarted = false
-    }
-    if (!this.pcmStarted) {
-      this.pcmStarted = true
-      const stream = this.pcmInput
-      void this.conn
-        .play(stream, {
-          type: 'pcm',
-          pcm: {
-            sampleRate: sampleRate || PCM_SAMPLE_RATE,
-            channels: channels === 1 ? 1 : 2
-          }
-        })
-        .catch((err: unknown) => {
-          if (this.disconnecting || this.pcmInput !== stream) return
-          const msg = err instanceof Error ? err.message : String(err)
-          logger('warn', 'FluxerNewVoice', `Playback failed: ${redactJwt(msg)}`)
-        })
+    if (!this.opusEncoder || this.opusEncoder.destroyed) {
+      const encoder = new OpusEncoder({
+        rate: sampleRate || PCM_SAMPLE_RATE,
+        channels: channels === 1 ? 1 : PCM_CHANNELS,
+        application: 'audio',
+        complexity: 10
+      })
+      encoder.setBitrate(FLUXER_VOICE_OPUS_BITRATE)
+      encoder.setDTX(false)
+      encoder.on('error', (err) => {
+        if (this.disconnecting || this.opusEncoder !== encoder) return
+        logger(
+          'warn',
+          'FluxerNewVoice',
+          `Opus encode failed: ${redactJwt(err.message)}`
+        )
+      })
+      this.opusEncoder = encoder
+      this.conn.playOpus(encoder)
     }
 
     // Copy out of caller's Int16Array so subsequent frames never mutate queued bytes.
     const owned = Buffer.from(
       new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
     )
-    this.pcmInput.write(owned)
+    this.opusEncoder.write(owned)
     return true
   }
 
@@ -498,11 +499,10 @@ export class FluxerNewVoiceTransport implements VoiceTransport {
   }
 
   private stopPcmInput(): void {
-    const stream = this.pcmInput
-    this.pcmInput = null
-    this.pcmStarted = false
-    if (stream && !stream.destroyed) {
-      stream.end()
+    const encoder = this.opusEncoder
+    this.opusEncoder = null
+    if (encoder && !encoder.destroyed) {
+      encoder.destroy()
     }
   }
 

@@ -388,7 +388,7 @@ export const config: NodelinkConfig = {
       visualization: false,
       quality: 'high',
       resamplingQuality: 'best',
-      opusComplexity: 6,
+      opusComplexity: 10,
       loudnessNormalizer: false,
       lookaheadMs: 5,
       gateThresholdLUFS: -60,
@@ -525,32 +525,32 @@ export const config: NodelinkConfig = {
         'nicovideo'
       ],
       clients: {
-        search: ['AndroidVR', 'Web', 'Music', 'IOS', 'Android'],
+        search: ['Web', 'Music', 'IOS', 'Android', 'AndroidVR'],
         playback: [
           'TV',
           'AndroidVR_OAUTH',
           'VisionOs',
-          'TV_DOWN',
-          'TVCast',
-          'WebEmbedded',
-          'WebParentTools',
-          'Web',
           'IOS',
           'IOSProducer',
-          'AndroidVR',
+          'WebEmbedded',
+          'TV_DOWN',
+          'TVCast',
+          'WebParentTools',
+          'Web',
+          'AndroidVR'
         ],
         resolve: [
           'TV',
           'AndroidVR_OAUTH',
           'VisionOs',
+          'IOS',
+          'IOSProducer',
+          'WebEmbedded',
           'TV_DOWN',
           'TVCast',
-          'WebEmbedded',
           'WebParentTools',
-          'IOS',
           'Web',
-          'IOSProducer',
-          'AndroidVR',
+          'AndroidVR'
         ],
         settings: {
           TV: {

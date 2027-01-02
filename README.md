@@ -1,8 +1,16 @@
-# WaveMux
+# WaveMux — Open-Source Audio Server for Fluxer Voice
 
-An open-source, self-hosted audio server built natively for **Fluxer** voice (both **LiveKit/WebRTC** and the new **`fluxer_voice` QUIC/DAVE** backend via `@fluxerjs/voice`), with a **Lavalink v4-compatible** HTTP and WebSocket API.
+**WaveMux** is an open-source, self-hosted music and audio server built natively for **Fluxer** voice channels. It supports both **LiveKit/WebRTC** and Fluxer's new **`fluxer_voice` (QUIC/DAVE E2EE)** backend via `@fluxerjs/voice`, exposing a clean **Lavalink v4-like** HTTP REST and WebSocket API.
 
-It handles decoding (Opus, AAC, MP3, FLAC, Vorbis, WAV/PCM, ALAC), DSP filters, fading/crossfade, auto-ducking, source resolution, and worker scaling — streaming 48 kHz stereo PCM directly to Fluxer voice rooms.
+Stream high-bitrate audio from **YouTube, Spotify, SoundCloud, Apple Music, Deezer, JioSaavn, Tidal, Qobuz**, and 40+ other sources with Opus/AAC/MP3/FLAC/Vorbis/WAV decoding, real-time DSP filters, crossfade, auto-ducking, and multi-worker scaling.
+
+## Highlights
+
+- **Fluxer-native voice backends:** LiveKit/WebRTC (`@livekit/rtc-node`, up to 256 kbps stereo) and `fluxer_voice` QUIC/DAVE E2EE (`@fluxerjs/voice`, 192 kbps Opus passthrough).
+- **Lavalink v4-like API:** Familiar `/v4/loadtracks`, `/v4/sessions/:id/players/:guildId`, `/v4/websocket`, stats, and events — plus Fluxer voice fields and `wavemux-client` SDK support.
+- **Broad source support:** YouTube (multi-client + SABR/PO token + OAuth), Spotify (anonymous/mobile/official tiers), SoundCloud, Apple Music, Deezer, Tidal, Qobuz, JioSaavn, Bandcamp, Twitch, HTTP, and local files.
+- **Audio quality & DSP:** 48 kHz stereo PCM pipeline, equalizer, timescale, reverb, fading/crossfade, loudness normalization, voice receive relay, and auto-ducking.
+- **Self-hosted & Docker ready:** Zero-config `.env` setup with `docker compose`, health checks, admission control, rate limiting, and cluster/source workers.
 
 ## Author
 
@@ -10,12 +18,13 @@ Built and maintained by **Ranvir Pardeshi**
 - GitHub: https://github.com/ranvir80
 - Portfolio: https://ranvirpardeshi.vercel.app
 - Repository: https://github.com/ranvir80/wavemux
+- Official Client SDK: `wavemux-client`
 
 ---
 
 ## Quick Start — Docker (Recommended)
 
-Works out of the box with `.env` — **no `config.ts` required**:
+Runs out of the box with `.env` — **no `config.ts` required**:
 
 ```bash
 cp .env.example .env
@@ -29,7 +38,7 @@ Check health:
 curl http://localhost:3000/health
 ```
 
-Logs and updates:
+Logs and stop:
 
 ```bash
 docker compose logs -f wavemux
@@ -124,7 +133,7 @@ voice: {
 
 ## Connecting a Fluxer Voice Session
 
-Send Fluxer's voice server + state credentials to the Lavalink v4 player endpoint.
+Send Fluxer's voice server + state credentials to the Lavalink v4-like player endpoint.
 
 ### LiveKit (default)
 
@@ -170,11 +179,13 @@ curl -X PATCH "http://localhost:3000/v4/sessions/<SESSION_ID>/players/<GUILD_ID>
 - Switching `backend` between LiveKit and `fluxer_voice` cleanly tears down and recreates the transport.
 - `/v4/info` reports `voice.backends: ["fluxer-livekit", "fluxer-voice"]`.
 
+See [docs/compatibility.md](docs/compatibility.md) for the full API matrix and source provider tiers.
+
 ---
 
 ## YouTube OAuth Refresh Token
 
-1. Set `sources.youtube.getOAuthToken: true` (boolean — **not** `'true'`/`'false'` strings) in `config.ts`.
+1. Set `sources.youtube.getOAuthToken: 'TV'` (or `true` / `'AndroidVR_OAUTH'` — use boolean `false` when disabled, **not** `'false'`) in `config.ts`.
 2. Start WaveMux and follow the device code URL printed in the console.
 3. Paste the printed token into `sources.youtube.clients.settings.TV.refreshToken` (or `AndroidVR_OAUTH.refreshToken`).
 4. Set `getOAuthToken: false` and restart.

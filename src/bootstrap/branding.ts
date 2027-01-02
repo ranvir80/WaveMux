@@ -35,7 +35,7 @@ function printStartupBanner(version: string, isCluster: boolean): void {
 ██║ █╗ ██║███████║██║   ██║█████╗  ██╔████╔██║██║   ██║ ╚███╔╝   ${modeLabel}
 ██║███╗██║██╔══██║╚██╗ ██╔╝██╔══╝  ██║╚██╔╝██║██║   ██║ ██╔██╗   ${displayVersion}
 ╚███╔███╔╝██║  ██║ ╚████╔╝ ███████╗██║ ╚═╝ ██║╚██████╔╝██╔╝ ██╗  Fluxer-native LiveKit Audio
- ╚══╝╚══╝ ╚═╝  ╚═╝  ╚═══╝  ╚══════╝╚═╝     ╚═╝ ╚═════╝ ╚═╝  ╚═╝  Lavalink v4 Compatible
+ ╚══╝╚══╝ ╚═╝  ╚═╝  ╚═══╝  ╚══════╝╚═╝     ╚═╝ ╚═════╝ ╚═╝  ╚═╝  Lavalink v4-like API
 `
 
   process.stdout.write(`\x1b[36m${ascii}\x1b[0m\n`)

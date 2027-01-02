@@ -150,6 +150,16 @@ export class FluxerVoiceTransport implements VoiceTransport {
     creds: VoiceCredentials,
     isReconnect: boolean
   ): Promise<void> {
+    if (creds.p2p) {
+      throw new Error(
+        'Peer-to-peer (p2p) Fluxer voice grants are not supported by WaveMux.'
+      )
+    }
+    if (creds.backend === 'fluxer_voice') {
+      throw new Error(
+        'The fluxer_voice QUIC/DAVE backend is not yet supported by WaveMux; route this guild through a LiveKit voice server.'
+      )
+    }
     const endpoint = creds.endpoint.trim()
     const token = creds.token.trim()
     if (!endpoint || !token) {
@@ -306,10 +316,21 @@ export class FluxerVoiceTransport implements VoiceTransport {
       pattern: this.opts.defaultRoomPattern
     })
 
+    const nextConnectionId =
+      creds.connectionId !== undefined
+        ? creds.connectionId
+        : this.credentials.connectionId
+    const nextBackend =
+      creds.backend !== undefined ? creds.backend : this.credentials.backend
+    const nextP2p = creds.p2p !== undefined ? creds.p2p : this.credentials.p2p
+
     const serverChanged =
       nextEndpoint !== this.credentials.endpoint ||
       nextToken !== this.credentials.token ||
-      nextRoom !== this.credentials.room
+      nextRoom !== this.credentials.room ||
+      nextConnectionId !== this.credentials.connectionId ||
+      nextBackend !== this.credentials.backend ||
+      nextP2p !== this.credentials.p2p
 
     this.credentials = {
       ...this.credentials,
@@ -318,7 +339,10 @@ export class FluxerVoiceTransport implements VoiceTransport {
       token: nextToken,
       channelId: nextChannelId,
       guildId: nextGuildId,
-      room: nextRoom
+      room: nextRoom,
+      connectionId: nextConnectionId,
+      backend: nextBackend,
+      p2p: nextP2p
     }
 
     if (creds.selfMute !== undefined) await this.setMute(creds.selfMute)

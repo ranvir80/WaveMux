@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream'
 import { EndReasons } from '../constants.ts'
 import { Decoder as OpusDecoder } from '../playback/opus/Opus.ts'
 import { logger } from '../utils.ts'
+import { FluxerNewVoiceTransport } from './fluxer/FluxerNewVoiceTransport.ts'
 import {
   FluxerVoiceTransport,
   type FluxerVoiceTransportOptions
@@ -15,6 +16,7 @@ import {
 } from './fluxer/framePacer.ts'
 import { MockVoiceTransport } from './mock/MockVoiceTransport.ts'
 import type {
+  FluxerVoiceBackend,
   VoiceAudioStream,
   VoiceConnection,
   VoiceConnectionOptions,
@@ -48,6 +50,9 @@ export class WaveMuxVoiceConnection
 
   public readonly transport: VoiceTransport
   private sessionId: string | null = null
+  private connectionId: string | null = null
+  private backend: FluxerVoiceBackend | undefined
+  private p2p: boolean | undefined
   private selfMute: boolean
   private selfDeaf: boolean
   private connState: VoiceConnectionState = { status: 'disconnected' }
@@ -223,6 +228,9 @@ export class WaveMuxVoiceConnection
     endpoint: string
     channel_id?: string | null
     room?: string | null
+    connection_id?: string | null
+    backend?: FluxerVoiceBackend
+    p2p?: boolean
   }): void {
     this.voiceServer = { token: update.token, endpoint: update.endpoint }
     if (update.channel_id !== undefined) {
@@ -230,6 +238,15 @@ export class WaveMuxVoiceConnection
     }
     if (update.room !== undefined) {
       this.room = update.room
+    }
+    if (update.connection_id !== undefined) {
+      this.connectionId = update.connection_id
+    }
+    if (update.backend !== undefined) {
+      this.backend = update.backend
+    }
+    if (update.p2p !== undefined) {
+      this.p2p = update.p2p
     }
   }
 
@@ -251,6 +268,9 @@ export class WaveMuxVoiceConnection
       guildId: this.guildId,
       channelId: this.channelId ?? null,
       room: this.room ?? null,
+      connectionId: this.connectionId ?? null,
+      backend: this.backend,
+      p2p: this.p2p,
       selfMute: this.selfMute,
       selfDeaf: this.selfDeaf
     }
@@ -497,6 +517,12 @@ export function createVoiceTransport(
   if (options.transport === 'mock') {
     return new MockVoiceTransport()
   }
+  if (options.transport === 'fluxer-voice') {
+    return new FluxerNewVoiceTransport({
+      userId: options.userId,
+      receiveEnabled: options.receiveEnabled
+    })
+  }
   const fluxerOpts: FluxerVoiceTransportOptions = {
     autoReconnect: options.autoReconnect,
     reconnectMaxAttempts: options.reconnectMaxAttempts,
@@ -515,6 +541,7 @@ export function createVoiceConnection(
   return new WaveMuxVoiceConnection(options, transport)
 }
 
+export { FluxerNewVoiceTransport } from './fluxer/FluxerNewVoiceTransport.ts'
 export { FluxerVoiceTransport } from './fluxer/FluxerVoiceTransport.ts'
 export { resolveFluxerRoomName } from './fluxer/room.ts'
 export { MockVoiceTransport } from './mock/MockVoiceTransport.ts'

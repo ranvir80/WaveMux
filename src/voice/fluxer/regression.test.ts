@@ -20,11 +20,14 @@ import { assertPublicHttpUrl, isBlockedIp } from '../../utils/urlSafety.ts'
 import { applyEnvOverrides, timingSafeEqualString } from '../../utils.ts'
 import {
   createVoiceConnection,
+  createVoiceTransport,
+  FluxerNewVoiceTransport,
   FluxerVoiceTransport,
   MockVoiceTransport,
   type VoiceTransport,
   type VoiceTransportState
 } from '../index.ts'
+import { isValidFluxerVoiceEndpoint } from '../types.ts'
 import {
   parseVoiceFrameHeader,
   VOICE_FORMATS,
@@ -1228,5 +1231,151 @@ describe('WaveMux regression suite', () => {
       url: 'https://github.com/ranvir80/wavemux/archive/main.tar.gz'
     })
     assert.equal(valid?.commit, 'deadbeef1234')
+  })
+
+  it('FluxerVoiceTransport fails fast for p2p and fluxer_voice before loading LiveKit FFI', async () => {
+    const transport = new FluxerVoiceTransport()
+    await assert.rejects(
+      () =>
+        transport.connect({
+          endpoint: 'wss://voice.fluxer.local',
+          token: 'tok-1',
+          sessionId: 'sess-1',
+          guildId: '1489002100000043904',
+          p2p: true
+        }),
+      /Peer-to-peer \(p2p\)/
+    )
+    await assert.rejects(
+      () =>
+        transport.connect({
+          endpoint: 'wss://voice.fluxer.local',
+          token: 'tok-1',
+          sessionId: 'sess-1',
+          guildId: '1489002100000043904',
+          backend: 'fluxer_voice'
+        }),
+      /fluxer_voice QUIC\/DAVE backend is not yet supported/
+    )
+  })
+
+  it('WaveMuxVoiceConnection forwards connectionId and backend to transport credentials', async () => {
+    const mock = new MockVoiceTransport()
+    const conn = createVoiceConnection(
+      {
+        guildId: '1489002100000043904',
+        userId: '1489002100000043901',
+        transport: 'mock'
+      },
+      mock
+    )
+    conn.voiceStateUpdate({
+      session_id: 's1',
+      channel_id: '1489002100000043905'
+    })
+    conn.voiceServerUpdate({
+      endpoint: 'wss://voice.fluxer.local',
+      token: 'tok-1',
+      connection_id: 'conn-abc',
+      backend: 'livekit'
+    })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+    const snap = mock.getSnapshot()
+    assert.equal(snap.credentials?.connectionId, 'conn-abc')
+    assert.equal(snap.credentials?.backend, 'livekit')
+
+    conn.voiceServerUpdate({
+      endpoint: 'wss://voice.fluxer.local',
+      token: 'tok-1',
+      connection_id: 'conn-xyz',
+      backend: 'livekit'
+    })
+    await new Promise<void>((resolve) => conn.connect(resolve))
+    assert.equal(mock.getSnapshot().credentials?.connectionId, 'conn-xyz')
+    conn.destroy()
+  })
+
+  it('createVoiceTransport selects FluxerNewVoiceTransport for fluxer-voice and validates credentials', async () => {
+    const t = createVoiceTransport({
+      guildId: '1489002100000043904',
+      userId: '1489002100000043901',
+      transport: 'fluxer-voice'
+    })
+    assert.ok(t instanceof FluxerNewVoiceTransport)
+    assert.equal(
+      createVoiceTransport({
+        guildId: '1489002100000043904',
+        userId: '1489002100000043901',
+        transport: 'fluxer'
+      }) instanceof FluxerVoiceTransport,
+      true
+    )
+
+    assert.equal(isValidFluxerVoiceEndpoint('ferret.iad.fluxer.media'), true)
+    assert.equal(isValidFluxerVoiceEndpoint('https://voice.fluxer.local'), true)
+    assert.equal(isValidFluxerVoiceEndpoint('wss://voice.fluxer.local'), true)
+    assert.equal(isValidFluxerVoiceEndpoint(''), false)
+    assert.equal(isValidFluxerVoiceEndpoint('ftp://voice.fluxer.local'), false)
+
+    await assert.rejects(
+      () =>
+        t.connect({
+          endpoint: 'voice.fluxer.local',
+          token: 'tok-1',
+          sessionId: 'sess-1',
+          guildId: '1489002100000043904',
+          backend: 'fluxer_voice'
+        }),
+      /requires connectionId/
+    )
+    await assert.rejects(
+      () =>
+        t.connect({
+          endpoint: 'voice.fluxer.local',
+          token: 'tok-1',
+          sessionId: 'sess-1',
+          guildId: '1489002100000043904',
+          connectionId: 'conn-1',
+          p2p: true
+        }),
+      /Peer-to-peer \(p2p\)/
+    )
+    await assert.rejects(
+      () =>
+        t.connect({
+          endpoint: 'ftp://voice.fluxer.local',
+          token: 'tok-1',
+          sessionId: 'sess-1',
+          guildId: '1489002100000043904',
+          connectionId: 'conn-1',
+          backend: 'fluxer_voice'
+        }),
+      /Invalid fluxer_voice endpoint/
+    )
+  })
+
+  it('AdmissionManager._resolveCost rejects non-positive and non-finite custom costs', async () => {
+    const { default: AdmissionManager } = await import(
+      '../../managers/admissionManager.ts'
+    )
+    const mgr = new AdmissionManager(
+      {} as never,
+      {
+        enabled: true,
+        operationCosts: {
+          PLAYER_PLAY: -10,
+          PLAYER_STOP: 0,
+          PLAYER_SEEK: Number.NaN,
+          PLAYER_VOLUME: 2.9
+        }
+      } as never
+    )
+    const resolveCost = (
+      mgr as unknown as { _resolveCost: (op: string) => number }
+    )._resolveCost.bind(mgr)
+    assert.equal(resolveCost('PLAYER_PLAY'), 4)
+    assert.equal(resolveCost('PLAYER_STOP'), 1)
+    assert.equal(resolveCost('PLAYER_SEEK'), 2)
+    assert.equal(resolveCost('PLAYER_VOLUME'), 2)
   })
 })

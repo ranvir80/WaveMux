@@ -1170,6 +1170,7 @@ const {
   WORKER_CLUSTER_ID?: string
 }
 
+let workerSocketToken = WORKER_SOCKET_TOKEN
 let WORKER_CLUSTER_ID_OVERRIDE = ''
 let eventSocket: net.Socket | null = null
 let eventSocketPath = EVENT_SOCKET_PATH
@@ -1248,7 +1249,7 @@ const handleSocketDisconnect = (
 const sendEventHello = (): boolean => {
   if (!eventSocket || eventSocket.destroyed || !eventSocket.writable)
     return false
-  const payload = v8.serialize({ pid: process.pid, token: WORKER_SOCKET_TOKEN })
+  const payload = v8.serialize({ pid: process.pid, token: workerSocketToken })
   const header = Buffer.allocUnsafe(6)
   header.writeUInt8(0, 0)
   header.writeUInt8(0, 1)
@@ -1600,7 +1601,7 @@ function sendCommandFrame(
 
 function sendCommandHello(): boolean {
   if (!commandSocket || commandSocket.destroyed) return false
-  const payload = v8.serialize({ pid: process.pid, token: WORKER_SOCKET_TOKEN })
+  const payload = v8.serialize({ pid: process.pid, token: workerSocketToken })
   return sendCommandFrame(0, '', payload)
 }
 
@@ -2694,6 +2695,15 @@ process.on('message', (msg: unknown) => {
         ? ((message as { commandSocketPath?: string }).commandSocketPath ??
           null)
         : null
+
+    const nextSocketToken =
+      typeof (message as { socketToken?: unknown }).socketToken === 'string' &&
+      (message as { socketToken?: string }).socketToken
+        ? (message as { socketToken: string }).socketToken
+        : null
+    if (nextSocketToken) {
+      workerSocketToken = nextSocketToken
+    }
 
     if (nextEventPath) {
       eventSocketPath = nextEventPath

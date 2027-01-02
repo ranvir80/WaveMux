@@ -200,6 +200,11 @@ interface InfoResponse {
      * Voice package version or source reference.
      */
     version: string
+
+    /**
+     * Supported Fluxer voice transport backends.
+     */
+    backends?: string[]
   }
 
   /**
@@ -357,7 +362,8 @@ async function buildInfoResponse(
       version:
         getDependencyVersion('@livekit/rtc-node') !== 'unknown'
           ? getDependencyVersion('@livekit/rtc-node')
-          : '1.2.4'
+          : '1.2.4',
+      backends: ['fluxer-livekit', 'fluxer-voice']
     },
     isWavemux: true,
     sourceManagers: await getSourceManagers(nodelink),

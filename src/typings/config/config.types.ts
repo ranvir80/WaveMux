@@ -1426,7 +1426,7 @@ export interface NodelinkConfig {
     }
     filters: FilterConfig
     voice?: {
-      transport?: 'fluxer' | 'mock'
+      transport?: 'fluxer' | 'fluxer-voice' | 'mock'
       outputFormat?: 'pcm' | 'opus'
       autoReconnect?: boolean
       reconnectMaxAttempts?: number

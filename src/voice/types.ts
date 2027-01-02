@@ -28,6 +28,8 @@ export interface VoiceStatistics {
   [key: string]: number | undefined
 }
 
+export type FluxerVoiceBackend = 'livekit' | 'fluxer_voice'
+
 export interface VoiceCredentials {
   endpoint: string
   token: string
@@ -35,6 +37,9 @@ export interface VoiceCredentials {
   guildId: string
   channelId?: string | null
   room?: string | null
+  connectionId?: string | null
+  backend?: FluxerVoiceBackend
+  p2p?: boolean
   selfMute?: boolean
   selfDeaf?: boolean
 }
@@ -95,7 +100,7 @@ export interface VoiceConnectionOptions {
   userId: string
   channelId?: string | null
   room?: string | null
-  transport?: 'fluxer' | 'mock'
+  transport?: 'fluxer' | 'fluxer-voice' | 'mock'
   autoReconnect?: boolean
   reconnectMaxAttempts?: number
   reconnectBaseDelayMs?: number
@@ -158,6 +163,9 @@ export interface VoiceConnection extends EventEmitter {
     endpoint: string
     channel_id?: string | null
     room?: string | null
+    connection_id?: string | null
+    backend?: FluxerVoiceBackend
+    p2p?: boolean
   }): void
   connect(callback?: () => void, reconnection?: boolean): void
   setReceiveEnabled?(enabled: boolean): void
@@ -178,6 +186,26 @@ export function isValidVoiceEndpoint(endpoint: string): boolean {
     }
   }
   return false
+}
+
+export function isValidFluxerVoiceEndpoint(endpoint: string): boolean {
+  const trimmed = endpoint.trim()
+  if (!trimmed) return false
+  const candidate = /^[a-z][a-z\d+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `wss://${trimmed}`
+  try {
+    const parsed = new URL(candidate)
+    return (
+      (parsed.protocol === 'wss:' ||
+        parsed.protocol === 'ws:' ||
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'http:') &&
+      Boolean(parsed.hostname)
+    )
+  } catch {
+    return false
+  }
 }
 
 export function normalizeVoiceEndpoint(endpoint: string): string {

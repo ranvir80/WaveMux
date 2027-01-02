@@ -18,7 +18,10 @@ import type {
 } from '../typings/playback/player.types.ts'
 import type { EncodedTrackPayload } from '../typings/utils.types.ts'
 import { decodeTrack, logger, sendErrorResponse } from '../utils.ts'
-import { isValidVoiceEndpoint } from '../voice/types.ts'
+import {
+  isValidFluxerVoiceEndpoint,
+  isValidVoiceEndpoint
+} from '../voice/types.ts'
 
 /**
  * Track payload accepted by the player update route.
@@ -151,6 +154,24 @@ interface PlayerVoicePayloadInput {
    * Optional explicit Fluxer LiveKit room override (e.g. stage audience or DM room).
    */
   room?: string | null
+
+  /**
+   * Optional Fluxer voice connection identifier from VOICE_SERVER_UPDATE.
+   */
+  connectionId?: string | null
+  connection_id?: string | null
+
+  /**
+   * Optional Fluxer voice backend selector (`fluxer_voice` true selects new QUIC/DAVE backend).
+   */
+  backend?: string | null
+  fluxerVoice?: boolean
+  fluxer_voice?: boolean
+
+  /**
+   * Whether the Fluxer voice grant is peer-to-peer (unsupported).
+   */
+  p2p?: boolean
 
   /**
    * Optional self-mute state override.
@@ -700,17 +721,52 @@ function getVoicePayload(
   }
 
   const payload = value as PlayerVoicePayloadInput
-  const { token, endpoint, sessionId, channelId, room, selfMute, selfDeaf } =
-    payload
+  const {
+    token,
+    endpoint,
+    sessionId,
+    channelId,
+    room,
+    connectionId: rawConnectionId,
+    connection_id: snakeConnectionId,
+    backend: rawBackend,
+    fluxerVoice,
+    fluxer_voice: snakeFluxerVoice,
+    p2p,
+    selfMute,
+    selfDeaf
+  } = payload
+  const connectionId = rawConnectionId ?? snakeConnectionId
+  if (fluxerVoice !== undefined && typeof fluxerVoice !== 'boolean') {
+    return null
+  }
+  if (snakeFluxerVoice !== undefined && typeof snakeFluxerVoice !== 'boolean') {
+    return null
+  }
+  const useFluxerVoice = fluxerVoice === true || snakeFluxerVoice === true
+  const backend = useFluxerVoice ? 'fluxer_voice' : rawBackend
 
   if (typeof token !== 'string' || token.length === 0) {
     return null
   }
 
   if (
+    backend !== undefined &&
+    backend !== null &&
+    backend !== 'livekit' &&
+    backend !== 'fluxer_voice'
+  ) {
+    return null
+  }
+
+  const endpointValid =
+    backend === 'fluxer_voice'
+      ? isValidFluxerVoiceEndpoint
+      : isValidVoiceEndpoint
+  if (
     typeof endpoint !== 'string' ||
     endpoint.length === 0 ||
-    !isValidVoiceEndpoint(endpoint)
+    !endpointValid(endpoint)
   ) {
     return null
   }
@@ -731,6 +787,18 @@ function getVoicePayload(
     return null
   }
 
+  if (
+    connectionId !== undefined &&
+    connectionId !== null &&
+    typeof connectionId !== 'string'
+  ) {
+    return null
+  }
+
+  if (p2p !== undefined && typeof p2p !== 'boolean') {
+    return null
+  }
+
   if (selfMute !== undefined && typeof selfMute !== 'boolean') {
     return null
   }
@@ -745,6 +813,12 @@ function getVoicePayload(
     sessionId,
     channelId: typeof channelId === 'string' ? channelId : undefined,
     room: typeof room === 'string' && room.length > 0 ? room : undefined,
+    connectionId:
+      typeof connectionId === 'string' && connectionId.length > 0
+        ? connectionId
+        : undefined,
+    backend: backend ?? undefined,
+    p2p,
     selfMute,
     selfDeaf
   }
@@ -1301,6 +1375,23 @@ async function applyPlayerPatch(
   await session.players.create(guildId)
 
   if (payload.voice) {
+    if (payload.voice.p2p) {
+      const err = new Error(
+        'Peer-to-peer (p2p) Fluxer voice grants are not supported by WaveMux.'
+      ) as Error & { statusCode?: number }
+      err.statusCode = 400
+      throw err
+    }
+    if (
+      payload.voice.backend === 'fluxer_voice' &&
+      !payload.voice.connectionId
+    ) {
+      const err = new Error(
+        'Fluxer new voice backend (fluxer_voice) requires connectionId from VOICE_SERVER_UPDATE.'
+      ) as Error & { statusCode?: number }
+      err.statusCode = 400
+      throw err
+    }
     await session.players.updateVoice(guildId, payload.voice)
   }
 

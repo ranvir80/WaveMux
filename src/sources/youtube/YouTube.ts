@@ -1450,11 +1450,16 @@ export default class YouTubeSource implements SourceVariantHandler {
           ([name]) => name === 'yt.sw.adr'
         )?.[2]?.[6]
 
-        if (typeof visitorData === 'string' && visitorData) {
+        if (typeof visitorData === 'string' && visitorData.length >= 10) {
           this.ytContext.client.visitorData = visitorData
           logger('debug', 'YouTube', 'visitorData refreshed from sw.js_data.')
           return
         }
+        logger(
+          'warn',
+          'YouTube',
+          'sw.js_data returned no valid visitorData; falling back to guide endpoint.'
+        )
       }
     } catch (error) {
       if (signal.aborted) return
@@ -3892,6 +3897,10 @@ export default class YouTubeSource implements SourceVariantHandler {
             `SABR ${reason} recovery requested for ${decodedTrack.title}. Refreshing session...`
           )
           const newUrlData = await this.getTrackUrl(decodedTrack, null, true)
+          if (_cancelSignal.aborted || stream.destroyed || sabr.destroyed) {
+            sabr.cancelRecovery()
+            return
+          }
           if (newUrlData?.protocol !== 'sabr') {
             throw new Error('No SABR session available for recovery')
           }
@@ -3919,6 +3928,9 @@ export default class YouTubeSource implements SourceVariantHandler {
             playbackCookie: ad.playbackCookie
           })
         } catch (err) {
+          if (_cancelSignal.aborted || stream.destroyed || sabr.destroyed) {
+            return
+          }
           logger(
             'warn',
             'YouTube',
@@ -5108,9 +5120,14 @@ export default class YouTubeSource implements SourceVariantHandler {
         if (urlAge > URL_MAX_AGE_MS) {
           const refreshed = await refreshUrl('URL age > 4.5h')
           if (!refreshed) {
-            if (parkedForRecovery) return
-            cleanup(new Error('Failed to refresh expired URL'))
-            return
+            if (parkedForRecovery || isDestroyed || cancelSignal.aborted) return
+            // Keep streaming on the still-valid URL until an actual 403/416/404; retry proactive refresh in 5m.
+            urlFetchTime = Date.now() - URL_MAX_AGE_MS + 5 * 60 * 1000
+            logger(
+              'warn',
+              'YouTube',
+              'Proactive YouTube URL refresh failed; continuing on existing URL until server rejects it.'
+            )
           }
         }
 

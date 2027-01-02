@@ -245,6 +245,7 @@ export default class ConfigValidationManager {
             type: 'number',
             integer: true,
             min: 0,
+            max: 10000,
             default: 100
           },
           playerUpdateInterval: {
@@ -299,7 +300,7 @@ export default class ConfigValidationManager {
             props: {
               transport: {
                 type: 'string',
-                enum: ['fluxer', 'mock'],
+                enum: ['fluxer', 'fluxer-voice', 'mock'],
                 optional: true
               },
               outputFormat: {

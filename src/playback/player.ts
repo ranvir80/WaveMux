@@ -538,7 +538,10 @@ export class Player {
       room: this.voice.room ?? null,
       selfMute: this.voice.selfMute,
       selfDeaf: this.voice.selfDeaf,
-      transport: voiceConfig?.transport ?? 'fluxer',
+      transport:
+        this.voice.backend === 'fluxer_voice'
+          ? 'fluxer-voice'
+          : (voiceConfig?.transport ?? 'fluxer'),
       autoReconnect: voiceConfig?.autoReconnect ?? true,
       reconnectMaxAttempts: voiceConfig?.reconnectMaxAttempts ?? 5,
       reconnectBaseDelayMs: voiceConfig?.reconnectBaseDelayMs ?? 1000,
@@ -3885,8 +3888,18 @@ export class Player {
     )
     if (this.destroying) return
 
-    const { sessionId, token, endpoint, channelId, room, selfMute, selfDeaf } =
-      voicePayload
+    const {
+      sessionId,
+      token,
+      endpoint,
+      channelId,
+      room,
+      connectionId,
+      backend,
+      p2p,
+      selfMute,
+      selfDeaf
+    } = voicePayload
     const attempt = this._voiceAttempt
     /* INFO: After rejection, retry only on a complete client voice update. */
     if (
@@ -3923,6 +3936,26 @@ export class Player {
     }
     if (room !== undefined && this.voice.room !== room) {
       this.voice.room = room
+      changed = true
+      serverChanged = true
+    }
+    if (
+      connectionId !== undefined &&
+      this.voice.connectionId !== connectionId
+    ) {
+      this.voice.connectionId = connectionId
+      changed = true
+      serverChanged = true
+    }
+    let backendChanged = false
+    if (backend !== undefined && this.voice.backend !== backend) {
+      this.voice.backend = backend
+      changed = true
+      serverChanged = true
+      backendChanged = true
+    }
+    if (p2p !== undefined && this.voice.p2p !== p2p) {
+      this.voice.p2p = p2p
       changed = true
       serverChanged = true
     }
@@ -3978,6 +4011,12 @@ export class Player {
           `Updating voice state for guild ${this.guildId}`
         )
       }
+      if (backendChanged && this.connection) {
+        const old = this.connection
+        this._detachVoiceConnection(old)
+        old.destroy()
+        this.connection = null
+      }
       if (!this.connection) this._initConnection()
       const connection = this.connection
       if (!connection) return
@@ -3991,13 +4030,19 @@ export class Player {
         token: this.voice.token,
         endpoint: this.voice.endpoint,
         channel_id: this.voice.channelId ?? undefined,
-        room: this.voice.room ?? undefined
+        room: this.voice.room ?? undefined,
+        connection_id: this.voice.connectionId ?? undefined,
+        backend: this.voice.backend,
+        p2p: this.voice.p2p
       })
       const voiceAttempt = {
         sessionId: this.voice.sessionId,
         token: this.voice.token,
         endpoint: this.voice.endpoint,
         channelId: connection.channelId ?? null,
+        connectionId: this.voice.connectionId ?? null,
+        backend: this.voice.backend,
+        p2p: this.voice.p2p,
         rejected: false
       }
       this._voiceAttempt = voiceAttempt

@@ -739,8 +739,14 @@ export default class SpotifySource implements SourceInstance {
               : null
         if (next && retry < 3)
           return this._apiRequest<T>(path, next, options, retry + 1)
-        if (retry < 3)
+        if (!next && retry < 1)
           return this._apiRequest<T>(path, tier, options, retry + 1)
+        logger(
+          'warn',
+          'Spotify',
+          `All Spotify auth tiers exhausted (${res.statusCode}) for ${path}.`
+        )
+        return null
       }
 
       if (res.statusCode !== 200 && res.statusCode !== 201) {

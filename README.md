@@ -1,8 +1,8 @@
 # WaveMux
 
-An open-source, self-hosted audio server built natively for **Fluxer** voice (LiveKit/WebRTC), with a **Lavalink v4-compatible** HTTP and WebSocket API.
+An open-source, self-hosted audio server built natively for **Fluxer** voice (both **LiveKit/WebRTC** and the new **`fluxer_voice` QUIC/DAVE** backend via `@fluxerjs/voice`), with a **Lavalink v4-compatible** HTTP and WebSocket API.
 
-It handles decoding (Opus, AAC, MP3, FLAC, Vorbis, WAV/PCM, ALAC), DSP filters, fading/crossfade, auto-ducking, source resolution, and worker scaling — then streams 48 kHz stereo PCM directly into Fluxer LiveKit rooms using `@livekit/rtc-node`.
+It handles decoding (Opus, AAC, MP3, FLAC, Vorbis, WAV/PCM, ALAC), DSP filters, fading/crossfade, auto-ducking, source resolution, and worker scaling — streaming 48 kHz stereo PCM directly to Fluxer voice rooms.
 
 ## Author
 
@@ -11,15 +11,61 @@ Built and maintained by **Ranvir Pardeshi**
 - Portfolio: https://ranvirpardeshi.vercel.app
 - Repository: https://github.com/ranvir80/wavemux
 
-## Quick Start
+---
+
+## Quick Start — Docker (Recommended)
+
+Works out of the box with `.env` — **no `config.ts` required**:
+
+```bash
+cp .env.example .env
+# Edit .env and set a strong WAVEMUX_SERVER_PASSWORD
+docker compose up --build -d
+```
+
+Check health:
+
+```bash
+curl http://localhost:3000/health
+```
+
+Logs and updates:
+
+```bash
+docker compose logs -f wavemux
+docker compose down
+```
+
+### Optional: custom `config.ts` in Docker
+
+If you want to customize sources, OAuth tokens, or filters via `config.ts`:
+
+```bash
+cp config.default.ts config.ts
+```
+
+Then uncomment this line in `docker-compose.yml`:
+
+```yaml
+- ./config.ts:/app/config.ts:ro
+```
+
+> **Tip:** Run `docker compose config` to verify your resolved env vars and ports before starting.
+> The image uses `node:22-bookworm-slim` (glibc) so `@livekit/rtc-node` and `@fails-components/webtransport-transport-http3-quiche` native bindings load properly.
+
+---
+
+## Quick Start — Direct (Node.js)
 
 Requires **Node.js 22.22.2+**.
 
 ```bash
 npm install
 npm run build
-npm run start:dist
+WAVEMUX_SERVER_PASSWORD=change-me npm run start:dist
 ```
+
+Or copy `config.default.ts` to `config.ts` and edit it directly.
 
 For dev mode:
 
@@ -35,38 +81,37 @@ npm run lint
 npm test
 ```
 
-## Docker
+---
 
-```bash
-docker compose up --build -d
-```
+## Configuration & Environment Variables
 
-Or pull from GHCR once published:
+WaveMux loads `config.default.ts`, merges `config.ts` (if present), and then applies `WAVEMUX_*` environment variable overrides. Nested config keys map to uppercase without extra underscores inside camelCase names (e.g., `playback.voice.outputFormat` → `WAVEMUX_PLAYBACK_VOICE_OUTPUTFORMAT`).
 
-```yaml
-services:
-  wavemux:
-    image: ghcr.io/ranvir80/wavemux:main
-```
+See [`.env.example`](.env.example) for a copy-paste template. Common variables:
 
-The Dockerfile uses `node:22-bookworm-slim` (glibc) so `@livekit/rtc-node` native bindings load properly.
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `WAVEMUX_SERVER_HOST` | `0.0.0.0` | Bind address |
+| `WAVEMUX_SERVER_PORT` | `3000` | HTTP/WS port (also updates Docker healthcheck) |
+| `WAVEMUX_SERVER_PASSWORD` | `youshallnotpass` | **Change in production** |
+| `WAVEMUX_CLUSTER_ENABLED` | `true` | `true` / `false` |
+| `WAVEMUX_CLUSTER_WORKERS` | `0` | Worker count (`0` = auto) |
+| `WAVEMUX_LOGGING_LEVEL` | `debug` | Set `info` in production |
+| `WAVEMUX_PLAYBACK_VOICE_TRANSPORT` | `fluxer` | `'fluxer'` (LiveKit), `'fluxer-voice'` (QUIC/DAVE), or `'mock'` |
+| `WAVEMUX_PLAYBACK_VOICE_OUTPUTFORMAT` | `pcm` | `'pcm'` or `'opus'` |
+| `WAVEMUX_PLAYBACK_VOICE_RECEIVEENABLED` | `false` | Enable voice receive relay / ducking |
+| `WAVEMUX_ADMISSION_TRUSTPROXY` | `false` | Only enable behind a proxy you control |
+| `WAVEMUX_ADMISSION_TRUSTEDPROXIES` | *(empty)* | Comma-separated proxy IPs/CIDRs (e.g. `127.0.0.1,10.0.0.0/8`) |
+| `WAVEMUX_UPDATE_REPO` | `ranvir80/wavemux` | Optional updater repo |
 
-## Configuration
+> **Security:** If `WAVEMUX_ADMISSION_TRUSTPROXY=true`, list only the directly adjacent TLS-terminating proxy IPs/CIDRs in `WAVEMUX_ADMISSION_TRUSTEDPROXIES`.
 
-Copy `config.default.ts` to `config.ts` and edit what you need.
+Fluxer voice settings in `config.ts` / `config.default.ts`:
 
-Key environment variables:
-- `WAVEMUX_SERVER_HOST` (default `0.0.0.0`)
-- `WAVEMUX_SERVER_PORT` (default `3000`)
-- `WAVEMUX_CLUSTER_ENABLED` (`true` / `false`)
-- `WAVEMUX_CLUSTER_WORKERS` (worker count)
-- `WAVEMUX_UPDATE_REPO` (default `ranvir80/wavemux`)
-
-Fluxer voice settings live under `playback.voice` in `config.default.ts`:
 ```ts
 voice: {
-  transport: 'fluxer', // 'fluxer' | 'mock'
-  outputFormat: 'pcm', // direct 48kHz s16le PCM to LiveKit
+  transport: 'fluxer', // 'fluxer' | 'fluxer-voice' | 'mock'
+  outputFormat: 'pcm', // direct 48kHz s16le PCM
   autoReconnect: true,
   reconnectMaxAttempts: 5,
   reconnectBaseDelayMs: 1000,
@@ -75,13 +120,17 @@ voice: {
 }
 ```
 
+---
+
 ## Connecting a Fluxer Voice Session
 
-Send Fluxer's voice server + state credentials to the standard Lavalink v4 player endpoint:
+Send Fluxer's voice server + state credentials to the Lavalink v4 player endpoint.
+
+### LiveKit (default)
 
 ```bash
 curl -X PATCH "http://localhost:3000/v4/sessions/<SESSION_ID>/players/<GUILD_ID>" \
-  -H "Authorization: youshallnotpass" \
+  -H "Authorization: <WAVEMUX_SERVER_PASSWORD>" \
   -H "Content-Type: application/json" \
   -d '{
     "voice": {
@@ -96,12 +145,36 @@ curl -X PATCH "http://localhost:3000/v4/sessions/<SESSION_ID>/players/<GUILD_ID>
   }'
 ```
 
-`room`, `selfMute`, and `selfDeaf` are optional. `sessionId`-only updates keep the live LiveKit room connected; changing `endpoint`, `token`, or `room` reconnects cleanly while preserving the active track.
+### New `fluxer_voice` backend (QUIC / DAVE E2EE)
+
+Include `fluxer_voice: true` (or `backend: "fluxer_voice"`) and `connection_id` (or `connectionId`) from `VOICE_SERVER_UPDATE`:
+
+```bash
+curl -X PATCH "http://localhost:3000/v4/sessions/<SESSION_ID>/players/<GUILD_ID>" \
+  -H "Authorization: <WAVEMUX_SERVER_PASSWORD>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "voice": {
+      "endpoint": "voice.fluxer.example",
+      "token": "<FLUXER_VOICE_TOKEN>",
+      "sessionId": "<FLUXER_VOICE_SESSION_ID>",
+      "channelId": "<CHANNEL_ID>",
+      "connection_id": "<CONNECTION_ID>",
+      "fluxer_voice": true
+    }
+  }'
+```
+
+- `p2p: true` grants return `400 Bad Request` (peer-to-peer calls are not supported by a music server).
+- `fluxer_voice` requires `connection_id` / `connectionId` (`400` if missing).
+- Switching `backend` between LiveKit and `fluxer_voice` cleanly tears down and recreates the transport.
+- `/v4/info` reports `voice.backends: ["fluxer-livekit", "fluxer-voice"]`.
+
+---
 
 ## YouTube OAuth Refresh Token
 
-To mint a YouTube refresh token:
-1. Set `sources.youtube.getOAuthToken: true` in `config.ts`.
+1. Set `sources.youtube.getOAuthToken: true` (boolean — **not** `'true'`/`'false'` strings) in `config.ts`.
 2. Start WaveMux and follow the device code URL printed in the console.
 3. Paste the printed token into `sources.youtube.clients.settings.TV.refreshToken` (or `AndroidVR_OAUTH.refreshToken`).
 4. Set `getOAuthToken: false` and restart.
@@ -109,7 +182,5 @@ To mint a YouTube refresh token:
 ## License
 
 WaveMux is open source under the **GNU General Public License v3 (GPL-3.0-or-later)** — see [LICENSE](LICENSE).
-
-In short: anyone is free to use, study, modify, copy, and share this code, or build their own project from it — as long as any modified or redistributed version is also kept public and open source under the same GPL-3.0 license.
 
 The vendored WebSocket server in [src/vendor/ws-server/](src/vendor/ws-server/) is under the BSD 2-Clause license (see [src/vendor/ws-server/LICENSE](src/vendor/ws-server/LICENSE)).

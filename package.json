@@ -36,6 +36,7 @@
   "dependencies": {
     "@ecliptia/faad2-wasm": "2.11.2-ecliptia.4",
     "@ecliptia/seekable-stream": "github:1Lucas1apk/seekable-stream",
+    "@fluxerjs/voice": "^3.6.0",
     "@livekit/rtc-node": "^1.2.4",
     "@toddynnn/symphonia-decoder": "^1.3.2",
     "@toddynnn/voice-opus": "^2.0.3",

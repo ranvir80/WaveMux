@@ -429,11 +429,7 @@ function admitTask(task: QueuedTask): void {
     finishTask(task.id, 'false', undefined)
     return
   }
-  if (
-    !ready &&
-    getHeadQueueLength(taskQueue) + getHeadQueueLength(streamQueue) >=
-      queueLimit
-  ) {
+  if (!ready && getHeadQueueLength(queue) >= queueLimit) {
     sendStreamError(task.id, 'Source process is busy')
     return
   }

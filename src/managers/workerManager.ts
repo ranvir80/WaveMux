@@ -1213,6 +1213,7 @@ export default class WorkerManager {
     this._safeUnlinkSocketPath(oldEventPath)
     this._safeUnlinkSocketPath(oldCommandPath)
 
+    this.socketToken = crypto.randomBytes(32).toString('hex')
     this.socketPath = createSocketPath('events')
     this.commandSocketPath = createSocketPath('commands')
 
@@ -1225,7 +1226,8 @@ export default class WorkerManager {
         worker.send({
           type: 'rotateSocketPaths',
           eventSocketPath: this.socketPath,
-          commandSocketPath: this.commandSocketPath
+          commandSocketPath: this.commandSocketPath,
+          socketToken: this.socketToken
         })
       } catch {}
     }

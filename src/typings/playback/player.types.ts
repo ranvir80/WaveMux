@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream'
 import type { AudioProcessingMode } from '../../playback/processing/audioContract.ts'
 import type { TrackPreAnalysisProfile } from '../../playback/processing/MusicalAnalyzer.ts'
 import type {
+  FluxerVoiceBackend,
   VoiceAudioStream,
   VoiceConnection,
   VoicePlayerState
@@ -54,6 +55,9 @@ export interface PlayerVoiceState {
   endpoint: string | null
   channelId: string | null
   room?: string | null
+  connectionId?: string | null
+  backend?: FluxerVoiceBackend
+  p2p?: boolean
   selfMute?: boolean
   selfDeaf?: boolean
 }

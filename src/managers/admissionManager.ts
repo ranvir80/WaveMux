@@ -1178,8 +1178,12 @@ export default class AdmissionManager {
    */
   private _resolveCost(operation: AdmissionOperation): number {
     const customCost = this.config.operationCosts?.[operation]
-    if (customCost !== undefined) {
-      return customCost
+    if (
+      typeof customCost === 'number' &&
+      Number.isFinite(customCost) &&
+      customCost >= 1
+    ) {
+      return Math.floor(customCost)
     }
 
     const defaultCost = DEFAULT_CONFIG.operationCosts?.[operation]

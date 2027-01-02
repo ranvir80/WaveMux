@@ -133,7 +133,7 @@ export default class TrackCacheManager extends BaseCacheManager<unknown> {
 
     const maxEntries =
       typeof maxEntriesRaw === 'number' && Number.isFinite(maxEntriesRaw)
-        ? Math.max(100, Math.floor(maxEntriesRaw))
+        ? Math.min(50000, Math.max(100, Math.floor(maxEntriesRaw)))
         : DEFAULT_MAX_ENTRIES
     const cleanupIntervalMs =
       typeof cleanupIntervalRaw === 'number' &&

@@ -9,6 +9,7 @@
 !src
 !src/**
 !.dockerignore
+!.env.example
 !.gitignore
 !Dockerfile
 !LICENSE
